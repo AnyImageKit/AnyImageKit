@@ -43,6 +43,11 @@ final class AssetCell: UICollectionViewCell, SKLoadViewProtocol {
         view.isHidden = true
         return view
     }()
+    private lazy var livePhotoView: LivePhotoView = {
+        let view = LivePhotoView()
+        view.isHidden = true
+        return view
+    }()
     private lazy var selectedCoverView: UIView = {
         let view = UIView(frame: .zero)
         view.isHidden = true
@@ -77,6 +82,7 @@ final class AssetCell: UICollectionViewCell, SKLoadViewProtocol {
         gifView.isHidden = true
         videoView.isHidden = true
         editedView.isHidden = true
+        livePhotoView.isHidden = true
         disableCoverView.isHidden = true
         boxCoverView.isHidden = true
     }
@@ -96,6 +102,7 @@ final class AssetCell: UICollectionViewCell, SKLoadViewProtocol {
         contentView.addSubview(gifView)
         contentView.addSubview(videoView)
         contentView.addSubview(editedView)
+        contentView.addSubview(livePhotoView)
         contentView.addSubview(disableCoverView)
         contentView.addSubview(boxCoverView)
         contentView.addSubview(selectButton)
@@ -114,6 +121,10 @@ final class AssetCell: UICollectionViewCell, SKLoadViewProtocol {
         }
         editedView.snp.makeConstraints { maker in
             maker.edges.equalToSuperview()
+        }
+        livePhotoView.snp.makeConstraints { maker in
+            maker.left.bottom.equalToSuperview().inset(5)
+            maker.width.height.equalTo(20)
         }
         disableCoverView.snp.makeConstraints { maker in
             maker.edges.equalToSuperview()
@@ -205,6 +216,10 @@ extension AssetCell: SKConfigurableView {
             asset.check(disable: manager.options.disableRules, assetList: manager.selectedAssets)
         }
         update(options: manager.options)
+        gifView.isHidden = true
+        videoView.isHidden = true
+        editedView.isHidden = true
+        livePhotoView.isHidden = true
         if asset._images[.edited] != nil {
             editedView.isHidden = false
         } else {
@@ -213,6 +228,8 @@ extension AssetCell: SKConfigurableView {
                 gifView.isHidden = false
             case .video:
                 videoView.isHidden = false
+            case .photoLive:
+                livePhotoView.isHidden = false
             default:
                 break
             }
@@ -363,6 +380,41 @@ extension GIFView: PickerOptionsConfigurable {
     
     func update(options: PickerOptionsInfo) {
         options.theme.labelConfiguration[.assetCellGIFMark]?.configuration(gifLabel)
+    }
+}
+
+// MARK: - Live Photo View
+private class LivePhotoView: UIView {
+
+    private lazy var imageView: UIImageView = {
+        let view = UIImageView(frame: .zero)
+        view.contentMode = .scaleAspectFit
+        return view
+    }()
+    
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        setupView()
+    }
+    
+    required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+    
+    private func setupView() {
+        addSubview(imageView)
+        imageView.snp.makeConstraints { maker in
+            maker.edges.equalToSuperview()
+        }
+    }
+}
+
+// MARK: - PickerOptionsConfigurable
+extension LivePhotoView: PickerOptionsConfigurable {
+    
+    func update(options: PickerOptionsInfo) {
+        imageView.image = options.theme[icon: .livePhoto]?.withTintColor(.white)
+        updateChildrenConfigurable(options: options)
     }
 }
 

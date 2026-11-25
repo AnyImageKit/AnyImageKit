@@ -14,6 +14,7 @@ extension AssetPickerViewController {
     /// Handle the pan gesture of the indicator.
     @objc func panIndicator(gr: UIPanGestureRecognizer) {
         if gr.state == .began {
+            indicatorFollowsContentOffset = true
             indicatorView.inPan = true
             manager.isDraggingScrollIndicator = true
             showIndicator(true)
@@ -43,15 +44,26 @@ extension AssetPickerViewController {
     
     /// Update the position of the indicator.
     func updateIndicator() {
-        if manager.options.scrollIndicator == .none { return }
-        if indicatorView.inPan { return }
-        let offset = getIndicatorY(from: collectionView.contentOffset.y)
-        if offset.isNaN || offset.isInfinite { return }
-        UIView.animate(withDuration: 0.1) {
-            self.indicatorView.snp.updateConstraints({ (make) in
-                make.top.equalTo(self.collectionView).offset(offset)
-            })
+        guard manager.options.scrollIndicator != .none, section.itemCount > 50 else {
+            indicatorView.isHidden = true
+            return
         }
+        guard !indicatorView.inPan, indicatorView.bounds.height > 0 else { return }
+        let startsAtBottom = manager.options.scrollIndicator == .verticalBar
+            && manager.options.orderByDate == .asc
+            && !indicatorFollowsContentOffset
+        let offset: CGFloat
+        if startsAtBottom {
+            offset = getBottomIndicatorY()
+            guard offset > getTopSafeMargin() else { return }
+        } else {
+            offset = getIndicatorY(from: collectionView.contentOffset.y)
+        }
+        guard offset.isFinite else { return }
+        indicatorView.snp.updateConstraints { make in
+            make.top.equalTo(collectionView).offset(offset)
+        }
+        indicatorView.isHidden = false
     }
     
     /// Show or hide the indicator and tool bar.
@@ -69,6 +81,10 @@ extension AssetPickerViewController {
         case .horizontalBar:
             if show {
                 indicatorView.hideIndicatorCancellable?.cancel()
+                UIView.performWithoutAnimation {
+                    updateIndicator()
+                    view.layoutIfNeeded()
+                }
                 UIView.animate(withDuration: 0.25) {
                     self.indicatorView.alpha = 1
                 }
@@ -144,22 +160,26 @@ extension AssetPickerViewController {
         }
         return permissionView.isHidden ? toolBar.frame.height : toolBar.frame.height + permissionView.frame.height
     }
+
+    private func getBottomIndicatorY() -> CGFloat {
+        collectionView.bounds.height - getBottomSafeMargin() - indicatorView.bounds.height
+    }
     
     private func getIndicatorY(from contentOffsetY: CGFloat) -> CGFloat {
         let topSafeMargin: CGFloat = getTopSafeMargin()
-        let bottomSafeMargin: CGFloat = getBottomSafeMargin()
+        let maxIndicatorY = getBottomIndicatorY()
         
-        let totalScrollableHeight = collectionView.contentSize.height - collectionView.frame.height + topSafeMargin + bottomSafeMargin
+        let adjustedInset = collectionView.adjustedContentInset
+        let totalScrollableHeight = collectionView.contentSize.height - collectionView.bounds.height + adjustedInset.top + adjustedInset.bottom
         guard totalScrollableHeight > 0 else { return topSafeMargin }
         
-        let scrollProgress = (contentOffsetY + topSafeMargin) / totalScrollableHeight
+        let scrollProgress = (contentOffsetY + adjustedInset.top) / totalScrollableHeight
         
-        let indicatorTrackHeight = collectionView.frame.height - topSafeMargin - bottomSafeMargin - indicatorView.frame.height
+        let indicatorTrackHeight = maxIndicatorY - topSafeMargin
         guard indicatorTrackHeight > 0 else { return topSafeMargin }
         
         var indicatorY = topSafeMargin + scrollProgress * indicatorTrackHeight
         
-        let maxIndicatorY = collectionView.frame.height - bottomSafeMargin - indicatorView.frame.height
         indicatorY = max(topSafeMargin, min(indicatorY, maxIndicatorY))
         
         return indicatorY
@@ -167,19 +187,19 @@ extension AssetPickerViewController {
 
     private func getContentOffsetY(from indicatorY: CGFloat) -> CGFloat {
         let topSafeMargin: CGFloat = getTopSafeMargin()
-        let bottomSafeMargin: CGFloat = getBottomSafeMargin()
         
-        let maxIndicatorY = collectionView.frame.height - bottomSafeMargin - indicatorView.frame.height
+        let maxIndicatorY = getBottomIndicatorY()
         let clampedIndicatorY = max(topSafeMargin, min(indicatorY, maxIndicatorY))
 
-        let indicatorTrackHeight = collectionView.frame.height - topSafeMargin - bottomSafeMargin - indicatorView.frame.height
-        guard indicatorTrackHeight > 0 else { return -topSafeMargin }
+        let indicatorTrackHeight = maxIndicatorY - topSafeMargin
+        let adjustedInset = collectionView.adjustedContentInset
+        guard indicatorTrackHeight > 0 else { return -adjustedInset.top }
 
         let indicatorProgress = (clampedIndicatorY - topSafeMargin) / indicatorTrackHeight
         
-        let totalScrollableHeight = collectionView.contentSize.height - collectionView.frame.height + topSafeMargin + bottomSafeMargin
+        let totalScrollableHeight = max(0, collectionView.contentSize.height - collectionView.bounds.height + adjustedInset.top + adjustedInset.bottom)
         
-        let contentOffsetY = indicatorProgress * totalScrollableHeight - topSafeMargin
+        let contentOffsetY = indicatorProgress * totalScrollableHeight - adjustedInset.top
         
         return contentOffsetY
     }

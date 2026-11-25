@@ -18,6 +18,17 @@ public protocol BrowserPreviewViewDelegate: AnyObject {
     func preview(_ preview: BrowserPreviewView, didEndPanWithExit isExit: Bool)
     
     func previewDidSingleTap(_ preview: BrowserPreviewView)
+    
+    func preview(_ preview: BrowserPreviewView, isLivePhotoEnabledFor identifier: String) -> Bool
+    
+    func preview(_ preview: BrowserPreviewView, didChangeLivePhotoEnabled enabled: Bool, for identifier: String)
+}
+
+extension BrowserPreviewViewDelegate {
+    
+    public func preview(_ preview: BrowserPreviewView, isLivePhotoEnabledFor identifier: String) -> Bool { true }
+    
+    public func preview(_ preview: BrowserPreviewView, didChangeLivePhotoEnabled enabled: Bool, for identifier: String) { }
 }
 
 open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
@@ -31,9 +42,6 @@ open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
         view.showsVerticalScrollIndicator = false
         view.showsHorizontalScrollIndicator = false
         view.contentInsetAdjustmentBehavior = .never
-//        if #available(iOS 26.0, *) {
-//            view.topEdgeEffect.isHidden = true
-//        }
         return view
     }()
     
@@ -41,9 +49,6 @@ open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
     public internal(set) lazy var imageView: UIImageView = {
         let view = UIImageView(frame: .zero)
         view.clipsToBounds = true
-//        if #available(iOS 17.0, *) {
-//            view.preferredImageDynamicRange = .high
-//        }
         return view
     }()
     
@@ -200,7 +205,7 @@ open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
     open func setupLayout() {
         iCloudView.snp.makeConstraints { maker in
             maker.top.equalTo(contentSafeAreaLayoutGuide).offset(16)
-            maker.left.equalTo(contentSafeAreaLayoutGuide).offset(8)
+            maker.left.equalTo(contentSafeAreaLayoutGuide).offset(16)
             maker.height.equalTo(25)
         }
         loadingView.snp.makeConstraints { maker in

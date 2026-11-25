@@ -182,6 +182,9 @@ extension PickerTheme {
         /// 20*20, Light/Dark
         case livePhoto
         
+        /// 20*20, Light/Dark
+        case livePhotoSlash
+        
         /// 20*20
         case photoEdited
         
@@ -227,6 +230,8 @@ extension PickerTheme {
                 return BundleHelper.image(named: "iCloud", module: .picker)
             case .livePhoto:
                 return BundleHelper.image(named: "LivePhoto", style: style, module: .picker)
+            case .livePhotoSlash:
+                return BundleHelper.image(named: "LivePhotoSlash", style: style, module: .picker)
             case .photoEdited:
                 return BundleHelper.image(named: "PhotoEdited", module: .picker)
             case .pickerCircle:
@@ -288,6 +293,8 @@ extension StringConfigKey {
     public static let pickerSortByDateCaptured = StringConfigKey(rawValue: "SORT_BY_DATE_CAPTURED")
     public static let emptyAlbumPhotoTip = StringConfigKey(rawValue: "EMPTY_ALBUM_PHOTO_TIP")
     public static let emptyAlbumVideoTip = StringConfigKey(rawValue: "EMPTY_ALBUM_VIDEO_TIP")
+    public static let pickerEditWillCloseLivePhoto = StringConfigKey(rawValue: "EDIT_WILL_CLOSE_LIVE_PHOTO")
+    public static let pickerContinueEdit = StringConfigKey(rawValue: "CONTINUE_EDIT")
 }
 
 // MARK: - Label

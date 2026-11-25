@@ -13,7 +13,7 @@ public class Asset: IdentifiableResource {
     /// 对应的 PHAsset
     public let phAsset: PHAsset
     /// 媒体类型
-    public let mediaType: MediaType
+    public internal(set) var mediaType: MediaType
     
     var _images: [ImageKey: UIImage] = [:]
     var videoDidDownload: Bool = false

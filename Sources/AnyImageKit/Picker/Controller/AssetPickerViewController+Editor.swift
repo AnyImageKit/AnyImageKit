@@ -12,9 +12,15 @@ import UIKit
 
 extension AssetPickerViewController {
 
-    func openEditor(with asset: Asset) {
+    func openEditor(with asset: Asset, skipLivePhotoConfirm: Bool = false) {
         guard let displayIndex = displayIndex(for: asset) else { return }
-        if asset.mediaType == .photo {
+        if !skipLivePhotoConfirm && manager.shouldConfirmLivePhotoEdit(for: asset) {
+            confirmLivePhotoEdit(theme: manager.options.theme) { [weak self] in
+                self?.openEditor(with: asset, skipLivePhotoConfirm: true)
+            }
+            return
+        }
+        if asset.mediaType == .photo || asset.mediaType == .photoLive {
             if let image = asset._images[.initial] {
                 showEditor(image, identifier: asset.identifier, tag: displayIndex)
             } else {
@@ -74,7 +80,7 @@ extension AssetPickerViewController: ImageEditorControllerDelegate {
         guard let photoData = try? Data(contentsOf: result.mediaURL) else { return }
         guard let photo = UIImage(data: photoData) else { return }
         guard let asset = section.asset(at: editor.tag) else { return }
-        asset._images[.edited] = result.isEdited ? photo : nil
+        manager.applyPhotoEdit(photo, isEdited: result.isEdited, to: asset)
         if let cell = section.cellForItem(at: editor.tag) as? AssetCell {
             cell.config(.init(asset: asset, manager: manager))
         }
@@ -84,6 +90,18 @@ extension AssetPickerViewController: ImageEditorControllerDelegate {
                 doneButtonTapped(toolBar.doneButton)
             }
         }
+    }
+}
+
+extension AnyImageViewController {
+    
+    func confirmLivePhotoEdit(theme: PickerTheme, confirm: @escaping () -> Void) {
+        let alert = UIAlertController(title: theme[string: .pickerEditWillCloseLivePhoto], message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: theme[string: .cancel], style: .cancel))
+        alert.addAction(UIAlertAction(title: theme[string: .pickerContinueEdit], style: .default, handler: { _ in
+            confirm()
+        }))
+        present(alert, animated: true)
     }
 }
 

@@ -11,6 +11,9 @@ import UIKit
 /// UI Theme for Browser
 public final class BrowserTheme: ThemeConfigurable {
     
+    /// User Interface Style
+    public let style: UserInterfaceStyle
+    
     /// Custom color storage
     private var colors: [ColorConfigKey: UIColor] = [:]
     
@@ -26,21 +29,21 @@ public final class BrowserTheme: ThemeConfigurable {
     /// Config button
     internal var buttonConfiguration: [ButtonConfigKey: ButtonConfigObject] = [:]
     
-    public init() {
-        
+    public init(style: UserInterfaceStyle = .auto) {
+        self.style = style
     }
     
     /// Set custom color
     /// - Note: Please set dynamic color if your app support dark mode
     public subscript(color key: ColorConfigKey) -> UIColor {
-        get { colors[key] ?? key.defaultValue() }
+        get { colors[key] ?? key.defaultValue(for: style) }
         set { colors[key] = newValue }
     }
     
     /// Set custom icon
     /// - Note: Please set dynamic image if your app support dark mode
     public subscript(icon key: IconConfigKey) -> UIImage? {
-        get { icons[key] ?? key.defaultValue() }
+        get { icons[key] ?? key.defaultValue(for: style) }
         set { icons[key] = newValue }
     }
     
@@ -80,12 +83,18 @@ extension BrowserTheme {
         /// Background Color
         case background
         
-        func defaultValue() -> UIColor {
+        func defaultValue(for style: UserInterfaceStyle) -> UIColor {
             switch self {
-            case .primary: return .white
-            case .tipsText: return .white
-            case .loadingIndicator: return .white
-            case .background: return .black
+            case .primary:
+                return .white
+            case .tipsText:
+                return UIColor.create(style: style,
+                                      light: UIColor.color(hex: 0x666666),
+                                      dark: UIColor.color(hex: 0x999999))
+            case .loadingIndicator:
+                return .white
+            case .background:
+                return .black
             }
         }
     }
@@ -100,13 +109,14 @@ extension BrowserTheme {
         
         case iCloud
         case livePhoto
+        case livePhotoSlash
         
         case playButton
         case pauseButton
         case muteButton
         case unmuteButton
         
-        func defaultValue() -> UIImage? {
+        func defaultValue(for style: UserInterfaceStyle) -> UIImage? {
             switch self {
             case .closeButton:
                 return UIImage(systemName: "xmark")
@@ -114,6 +124,12 @@ extension BrowserTheme {
                 return UIImage(systemName: "icloud")
             case .livePhoto:
                 return UIImage(systemName: "livephoto")
+            case .livePhotoSlash:
+                if #available(iOS 14.6, *) {
+                    return UIImage(systemName: "livephoto.slash")
+                } else {
+                    return UIImage(systemName: "livephoto")
+                }
             case .playButton:
                 return UIImage(systemName: "play.fill")
             case .pauseButton:

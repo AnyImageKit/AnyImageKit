@@ -194,9 +194,10 @@ extension ImagePickerController {
     
     private func finishSelect() {
         view.hud.show()
+        let assets = manager.selectedAssets
+        assets.forEach { manager.applyConvertedLivePhotoState(to: $0) }
         workQueue.async { [weak self] in
             guard let self = self else { return }
-            let assets = self.manager.selectedAssets
             var message: String? = nil
             let group = DispatchGroup()
             for asset in assets {
@@ -217,6 +218,7 @@ extension ImagePickerController {
                         DispatchQueue.main.async {
                             self.resizeImagesIfNeeded(newAssets)
                             self.view.hud.hide()
+                            newAssets.forEach { self.manager.applyLivePhotoState(to: $0) }
                             let result = PickerResult(assets: newAssets, useOriginalImage: self.manager.useOriginalImage)
                             guard self.didCallback == false else { return }
                             self.pickerDelegate?.imagePicker(self, didFinishPicking: result)

@@ -63,8 +63,10 @@ extension AssetSection {
         guard let album, let asset = album.asset(at: row) else { return nil }
         if let selectedAsset = manager.selectedAssets.first(where: { $0.identifier == asset.identifier }), selectedAsset !== asset {
             album.cache(selectedAsset)
+            manager.applyConvertedLivePhotoState(to: selectedAsset)
             return selectedAsset
         }
+        manager.applyConvertedLivePhotoState(to: asset)
         return asset
     }
     
@@ -166,7 +168,7 @@ extension AssetSection {
             showAlertEvent.call(message)
             return false
         }
-        if asset.mediaType == .photo && manager.options.editorOptions.contains(.photo) {
+        if (asset.mediaType == .photo || asset.mediaType == .photoLive) && manager.options.editorOptions.contains(.photo) {
             return true
         } else if asset.phAsset.mediaType == .video && manager.options.editorOptions.contains(.video) {
             return true

@@ -50,6 +50,7 @@ final class AssetPickerViewController: AnyImageViewController {
     private var photoLibraryRevision: UInt = 0
     private var albumQueryCache: [AlbumQueryKey: CachedAlbum] = [:]
     private(set) var didAppear: Bool = false
+    var indicatorFollowsContentOffset = false
     var didCollapseLimitedButton = false
     var lgAssetSortOption: LGAssetSortOption = .recentlyAdded
     
@@ -104,6 +105,8 @@ final class AssetPickerViewController: AnyImageViewController {
     
     private(set) lazy var indicatorView: PickerIndicatorView = {
         let view = PickerIndicatorView(frame: .zero)
+        view.alpha = manager.options.scrollIndicator == .horizontalBar ? 0 : 1
+        view.isHidden = true
         view.isUserInteractionEnabled = true
         view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(panIndicator(gr:))))
         return view
@@ -299,12 +302,9 @@ final class AssetPickerViewController: AnyImageViewController {
         UIView.performWithoutAnimation {
             section.config(album: album, columnCount: manager.options.columnNumber)
             scrollToEnd(animated: false)
+            updateIndicator()
         }
         collectionView.isUserInteractionEnabled = true
-        
-        if manager.options.scrollIndicator != .none && section.itemCount <= 50 {
-            indicatorView.isHidden = true
-        }
         
         if !filterBar.isHidden {
             filterTipsLabel.isHidden = (album?.count ?? 0) > 0
@@ -723,7 +723,13 @@ extension AssetPickerViewController: UIScrollViewDelegate {
     }
     
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        indicatorFollowsContentOffset = true
         showIndicator(true)
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        indicatorFollowsContentOffset = true
+        updateIndicator()
     }
     
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {

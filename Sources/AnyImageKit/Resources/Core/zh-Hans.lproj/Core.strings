@@ -22,6 +22,8 @@
 "PHOTO" = "照片";
 "VIDEO" = "视频";
 "LIVE_PHOTO" = "实况";
+"LIVE_PHOTO_ON" = "开启";
+"LIVE_PHOTO_OFF" = "关闭";
 "LOADING" = "正在加载";
 "RELOAD" = "重新加载";
 

@@ -93,7 +93,9 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
     var assetCount: Int { assetProvider.count }
 
     func asset(at index: Int) -> Asset? {
-        assetProvider.asset(at: index)
+        guard let asset = assetProvider.asset(at: index) else { return nil }
+        manager.applyConvertedLivePhotoState(to: asset)
+        return asset
     }
     
     private var toolBarHiddenStateBeforePan = false
@@ -173,7 +175,7 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         setBar(hidden: false, animated: true)
-        updateSafeAreaLayoutGuide(isAnimated: true)
+        updateSafeAreaLayoutGuide(isAnimated: false)
     }
     
     override var shouldAutorotate: Bool {
@@ -260,6 +262,15 @@ extension PhotoPreviewController {
 
     func reloadThumbnailPreview() {
         thumbnailPreviewView.reloadSelectionState()
+    }
+    
+    func reloadCurrentPreview() {
+        guard let previewController = pageManager.currentModel?.controller as? BrowserPreviewController else { return }
+        previewController.config(options.resource(at: currentIndex))
+        previewController.needSyncLayoutGuideEvent.call()
+        if let asset = asset(at: currentIndex) {
+            syncPreviewToolBar(for: asset)
+        }
     }
 }
 
@@ -367,7 +378,7 @@ extension PhotoPreviewController {
         lgToolBar.setDoneEnable(doneEnabled)
         
         #if ANYIMAGEKIT_ENABLE_EDITOR
-        let canEdit = (asset.mediaType == .photo && manager.options.editorOptions.contains(.photo))
+        let canEdit = ((asset.mediaType == .photo || asset.mediaType == .photoLive) && manager.options.editorOptions.contains(.photo))
             || (asset.phAsset.mediaType == .video && manager.options.editorOptions.contains(.video))
         toolBar.leftButton.isHidden = !canEdit
         lgToolBar.setShowsEdit(canEdit)
