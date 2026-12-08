@@ -787,6 +787,10 @@ extension AssetPickerViewController: PhotoPreviewControllerDelegate {
         delegate?.assetPickerDidFinishPicking(self)
     }
     
+    func previewControllerWillDisappear(_ controller: PhotoPreviewController) {
+        updateVisibleCellState()
+    }
+    
     func preview(_ controller: PhotoPreviewController, didChangeIndex index: Int) {
         switch controller.sourceType {
         case .album:

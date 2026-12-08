@@ -230,6 +230,7 @@ extension AssetCell: SKConfigurableView {
                 videoView.isHidden = false
             case .photoLive:
                 livePhotoView.isHidden = false
+                livePhotoView.setLivePhotoEnabled(manager.isLivePhotoEnabled(for: asset.identifier))
             default:
                 break
             }
@@ -386,6 +387,9 @@ extension GIFView: PickerOptionsConfigurable {
 // MARK: - Live Photo View
 private class LivePhotoView: UIView {
 
+    private var isLivePhotoEnabled = true
+    private var theme: PickerTheme?
+    
     private lazy var imageView: UIImageView = {
         let view = UIImageView(frame: .zero)
         view.contentMode = .scaleAspectFit
@@ -407,13 +411,24 @@ private class LivePhotoView: UIView {
             maker.edges.equalToSuperview()
         }
     }
+    
+    func setLivePhotoEnabled(_ enabled: Bool) {
+        isLivePhotoEnabled = enabled
+        applyIcon()
+    }
+    
+    private func applyIcon() {
+        let icon = theme?[icon: isLivePhotoEnabled ? .livePhoto : .livePhotoSlash]
+        imageView.image = icon?.withTintColor(.white)
+    }
 }
 
 // MARK: - PickerOptionsConfigurable
 extension LivePhotoView: PickerOptionsConfigurable {
     
     func update(options: PickerOptionsInfo) {
-        imageView.image = options.theme[icon: .livePhoto]?.withTintColor(.white)
+        theme = options.theme
+        applyIcon()
         updateChildrenConfigurable(options: options)
     }
 }

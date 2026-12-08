@@ -124,6 +124,7 @@ extension AssetPickerViewController: BrowserControllerDelegate {
     
     func browser(_ browser: BrowserController, didChangeLivePhotoEnabled enabled: Bool, for identifier: String) {
         manager.setLivePhotoEnabled(enabled, for: identifier)
+        updateVisibleCellState()
     }
     
     func browser(_ browser: BrowserController, relatedViewAt index: Int) -> UIView? {
