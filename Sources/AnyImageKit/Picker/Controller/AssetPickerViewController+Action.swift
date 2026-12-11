@@ -96,9 +96,9 @@ extension AssetPickerViewController: BrowserControllerDelegate {
         var options = BrowserOptionsInfo()
         options.index = index
         options.lazyResourceCount = assetProvider.count
-        options.lazyResourceProvider = { index in
+        options.lazyResourceProvider = { [manager] index in
             guard let asset = assetProvider.asset(at: index) else { return .image(.init()) }
-            if let image = asset._images[.edited] {
+            if let image = manager.convertedLivePhotoImage(for: asset.identifier) ?? asset._images[.edited] {
                 return .image(image)
             } else {
                 return .phAsset(asset.phAsset)
@@ -106,13 +106,25 @@ extension AssetPickerViewController: BrowserControllerDelegate {
         }
         options.placeholdImage = asset.placeholdImage
         options.phAssetSupportedTypes = manager.options.selectOptions
+        options.theme = BrowserTheme(style: manager.options.theme.style)
         options.theme[color: .background] = UIColor.create(style: manager.options.theme.style, light: .white, dark: .black)
+        options.theme[icon: .livePhoto] = manager.options.theme[icon: .livePhoto]
+        options.theme[icon: .livePhotoSlash] = manager.options.theme[icon: .livePhotoSlash]
         let controller = PhotoPreviewController(manager: manager, sourceType: sourceType, assetProvider: assetProvider, options: options, browserDelegate: self)
         controller.view.tag = sourceType.rawValue
         
         self.previewController = controller
         controller.delegate = self
         present(controller, animated: true, completion: nil)
+    }
+    
+    func browser(_ browser: BrowserController, isLivePhotoEnabledFor identifier: String) -> Bool {
+        manager.isLivePhotoEnabled(for: identifier)
+    }
+    
+    func browser(_ browser: BrowserController, didChangeLivePhotoEnabled enabled: Bool, for identifier: String) {
+        manager.setLivePhotoEnabled(enabled, for: identifier)
+        updateVisibleCellState()
     }
     
     func browser(_ browser: BrowserController, relatedViewAt index: Int) -> UIView? {

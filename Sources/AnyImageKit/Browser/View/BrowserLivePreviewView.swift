@@ -23,12 +23,19 @@ open class BrowserLivePreviewView: BrowserPreviewView {
         return view
     }()
     
+    private lazy var tipTap: UITapGestureRecognizer = {
+        UITapGestureRecognizer(target: self, action: #selector(onTipTapped))
+    }()
+    
     private lazy var longPress: UILongPressGestureRecognizer = {
         let gr = UILongPressGestureRecognizer(target: self, action: #selector(onLongPress(_:)))
         gr.delaysTouchesBegan = true
         gr.minimumPressDuration = 0.3
         return gr
     }()
+    
+    private var assetIdentifier: String?
+    private var isLivePhotoPlaybackEnabled = true
     
     override init(_ contentSafeAreaLayoutGuide: UILayoutGuide) {
         super.init(contentSafeAreaLayoutGuide)
@@ -42,6 +49,11 @@ open class BrowserLivePreviewView: BrowserPreviewView {
     private func setupView() {
         imageView.addSubview(livePhotoView)
         addSubview(livePhotoTipView)
+        livePhotoTipView.onAccessibilityActivate = { [weak self] in
+            self?.onTipTapped()
+        }
+        livePhotoTipView.addGestureRecognizer(tipTap)
+        singleTap.require(toFail: tipTap)
         addGestureRecognizer(longPress)
     }
     
@@ -49,7 +61,7 @@ open class BrowserLivePreviewView: BrowserPreviewView {
         super.setupLayout()
         livePhotoTipView.snp.makeConstraints { maker in
             maker.top.equalTo(contentSafeAreaLayoutGuide).offset(16)
-            maker.left.equalTo(contentSafeAreaLayoutGuide).offset(8)
+            maker.left.equalTo(contentSafeAreaLayoutGuide).offset(16)
             maker.height.equalTo(25)
         }
     }
@@ -60,10 +72,11 @@ open class BrowserLivePreviewView: BrowserPreviewView {
     }
     
     open override func hideToolBar(isHidden: Bool, isAnimated: Bool = true) {
+        isToolBarHidden = isHidden
+        updateLivePhotoTipInteraction()
         let animation = {
             self.iCloudView.alpha = isHidden ? 0 : 1
             self.livePhotoTipView.alpha = isHidden ? 0 : 1
-            self.layoutIfNeeded()
         }
         if isAnimated {
             UIView.animate(withDuration: 0.25, animations: animation)
@@ -72,10 +85,17 @@ open class BrowserLivePreviewView: BrowserPreviewView {
         }
     }
     
+    open override func update(options: BrowserOptionsInfo) {
+        super.update(options: options)
+        applyLivePhotoEnabledState()
+    }
+    
     open override func config(_ model: BrowserResource) {
         super.config(model)
         switch model {
         case .phAsset(let asset):
+            assetIdentifier = asset.localIdentifier
+            applyLivePhotoEnabledState()
             let options = PhotoLiveFetchOptions(targetSize: PHImageManagerMaximumSize)  { (progress, error, isAtEnd, info) in
                 DispatchQueue.main.async {
                     self.setDownloadingProgress(progress)
@@ -87,6 +107,9 @@ open class BrowserLivePreviewView: BrowserPreviewView {
                     case .success(let response):
                         self.livePhotoView.livePhoto = response.livePhoto
                         self.livePhotoTipView.isHidden = false
+                        self.livePhotoTipView.alpha = self.isToolBarHidden ? 0 : 1
+                        self.applyLivePhotoEnabledState()
+                        self.updateLivePhotoTipInteraction()
                         self.setDownloadingProgress(1.0)
                     case .failure(let error):
                         _print(error.localizedDescription)
@@ -98,14 +121,41 @@ open class BrowserLivePreviewView: BrowserPreviewView {
         }
     }
     
+    private func updateLivePhotoTipInteraction() {
+        let isTipAvailable = !livePhotoTipView.isHidden && !isToolBarHidden
+        livePhotoTipView.isUserInteractionEnabled = isTipAvailable
+        livePhotoTipView.isAccessibilityElement = isTipAvailable
+        isAccessibilityElement = !isTipAvailable
+    }
+
+    private func applyLivePhotoEnabledState() {
+        guard let identifier = assetIdentifier else { return }
+        isLivePhotoPlaybackEnabled = delegate?.preview(self, isLivePhotoEnabledFor: identifier) ?? true
+        livePhotoTipView.isLivePhotoEnabled = isLivePhotoPlaybackEnabled
+        if !isLivePhotoPlaybackEnabled {
+            livePhotoView.stopPlayback()
+        }
+    }
+    
 }
 
 // MARK: - Target
 extension BrowserLivePreviewView {
     
+    @objc private func onTipTapped() {
+        guard let identifier = assetIdentifier else { return }
+        isLivePhotoPlaybackEnabled.toggle()
+        livePhotoTipView.isLivePhotoEnabled = isLivePhotoPlaybackEnabled
+        delegate?.preview(self, didChangeLivePhotoEnabled: isLivePhotoPlaybackEnabled, for: identifier)
+        if !isLivePhotoPlaybackEnabled {
+            livePhotoView.stopPlayback()
+        }
+    }
+    
     /// 长按播放 live photo
     @objc private func onLongPress(_ gr: UILongPressGestureRecognizer) {
         if livePhotoView.livePhoto == nil { return }
+        if !isLivePhotoPlaybackEnabled { return }
         switch gr.state {
         case .began:
             livePhotoView.startPlayback(with: .full)

@@ -12,7 +12,7 @@ public struct BrowserOptionsInfo {
     
     /// Theme
     /// - Default: Auto
-    public var theme: BrowserTheme = .init()
+    public var theme: BrowserTheme = .init(style: .auto)
     
     public var index: Int = 0
     

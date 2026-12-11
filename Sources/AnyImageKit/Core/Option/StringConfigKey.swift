@@ -35,6 +35,8 @@ extension StringConfigKey {
     public static let photo       = StringConfigKey(rawValue: "PHOTO")
     public static let video       = StringConfigKey(rawValue: "VIDEO")
     public static let livePhoto   = StringConfigKey(rawValue: "LIVE_PHOTO")
+    public static let livePhotoOn = StringConfigKey(rawValue: "LIVE_PHOTO_ON")
+    public static let livePhotoOff = StringConfigKey(rawValue: "LIVE_PHOTO_OFF")
     public static let loading     = StringConfigKey(rawValue: "LOADING")
     public static let reload      = StringConfigKey(rawValue: "RELOAD")
     

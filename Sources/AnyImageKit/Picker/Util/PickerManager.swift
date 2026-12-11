@@ -16,6 +16,11 @@ struct FetchRecord {
 }
 
 final class PickerManager {
+
+    private struct ConvertedLivePhoto {
+        let image: UIImage
+        let isEdited: Bool
+    }
     
     var options: PickerOptionsInfo = .init()
     
@@ -28,6 +33,10 @@ final class PickerManager {
     
     /// 已选中的资源
     private(set) var selectedAssets: [Asset] = []
+    /// Live Photo 在本轮 picker 中被关闭的资源
+    private var disabledLivePhotoIdentifiers: Set<String> = []
+    /// 实况转为静态照片后的结果，供本轮 Picker 中的不同相册共用。
+    private var convertedLivePhotos: [String: ConvertedLivePhoto] = [:]
     /// The selected assets before user enter the preview controller
     internal var lastSelectedAssets: [Asset] = []
     /// 获取失败的资源
@@ -53,6 +62,8 @@ extension PickerManager {
         useOriginalImage = false
         selectedAssets.removeAll()
         failedAssets.removeAll()
+        disabledLivePhotoIdentifiers.removeAll()
+        convertedLivePhotos.removeAll()
         cache.clearAll()
         cancelAllFetch()
     }
@@ -159,6 +170,48 @@ extension PickerManager {
     
     func removeAllSelectedAsset() {
         selectedAssets.removeAll()
+    }
+    
+    func isLivePhotoEnabled(for identifier: String) -> Bool {
+        convertedLivePhotos[identifier] == nil && !disabledLivePhotoIdentifiers.contains(identifier)
+    }
+    
+    func setLivePhotoEnabled(_ enabled: Bool, for identifier: String) {
+        if enabled {
+            guard convertedLivePhotos[identifier] == nil else { return }
+            disabledLivePhotoIdentifiers.remove(identifier)
+        } else {
+            disabledLivePhotoIdentifiers.insert(identifier)
+        }
+    }
+    
+    func applyLivePhotoState(to asset: Asset) {
+        guard asset.phAsset.isLivePhoto, options.selectOptions.contains(.photoLive) else { return }
+        asset.mediaType = isLivePhotoEnabled(for: asset.identifier) ? .photoLive : .photo
+    }
+    
+    func applyConvertedLivePhotoState(to asset: Asset) {
+        guard let still = convertedLivePhotos[asset.identifier] else { return }
+        asset.mediaType = .photo
+        asset._images[.edited] = still.isEdited ? still.image : nil
+    }
+    
+    func shouldConfirmLivePhotoEdit(for asset: Asset) -> Bool {
+        asset.phAsset.isLivePhoto
+            && options.selectOptions.contains(.photoLive)
+            && isLivePhotoEnabled(for: asset.identifier)
+    }
+    
+    func applyPhotoEdit(_ image: UIImage, isEdited: Bool, to asset: Asset) {
+        asset._images[.edited] = isEdited ? image : nil
+        guard asset.phAsset.isLivePhoto,
+              isEdited || convertedLivePhotos[asset.identifier] != nil else { return }
+        convertedLivePhotos[asset.identifier] = ConvertedLivePhoto(image: image, isEdited: isEdited)
+        applyConvertedLivePhotoState(to: asset)
+    }
+    
+    func convertedLivePhotoImage(for identifier: String) -> UIImage? {
+        convertedLivePhotos[identifier]?.image
     }
     
     func syncAsset(_ asset: Asset, completion: ((Bool, String?) -> Void)? = nil) {

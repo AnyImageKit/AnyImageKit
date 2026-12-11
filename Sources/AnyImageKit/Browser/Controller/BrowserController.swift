@@ -17,6 +17,8 @@ public protocol BrowserControllerDelegate: AnyObject {
     func browser(_ browser: BrowserController, singleTappedOnItem at: Int)
     func browserWillDismiss(_ browser: BrowserController)
     func browserDidDismiss(_ browser: BrowserController)
+    func browser(_ browser: BrowserController, isLivePhotoEnabledFor identifier: String) -> Bool
+    func browser(_ browser: BrowserController, didChangeLivePhotoEnabled enabled: Bool, for identifier: String)
 }
 
 extension BrowserControllerDelegate {
@@ -25,6 +27,8 @@ extension BrowserControllerDelegate {
     public func browser(_ browser: BrowserController, singleTappedOnItem at: Int) { }
     public func browserWillDismiss(_ browser: BrowserController) { }
     public func browserDidDismiss(_ browser: BrowserController) { }
+    public func browser(_ browser: BrowserController, isLivePhotoEnabledFor identifier: String) -> Bool { true }
+    public func browser(_ browser: BrowserController, didChangeLivePhotoEnabled enabled: Bool, for identifier: String) { }
 }
 
 open class BrowserController: AnyImageViewController, BrowserOptionsConfigurable {
@@ -182,6 +186,14 @@ open class BrowserController: AnyImageViewController, BrowserOptionsConfigurable
         return false
     }
     
+    open func browser(_ browser: BrowserController, isLivePhotoEnabledFor identifier: String) -> Bool {
+        browserDelegate?.browser(self, isLivePhotoEnabledFor: identifier) ?? true
+    }
+    
+    open func browser(_ browser: BrowserController, didChangeLivePhotoEnabled enabled: Bool, for identifier: String) {
+        browserDelegate?.browser(self, didChangeLivePhotoEnabled: enabled, for: identifier)
+    }
+    
     open func hideToolBar(isHidden: Bool, isAnimated: Bool = true) {
         viewControllers.compactMap { $0.controller }.forEach({
             $0.hideToolBar(isHidden: isHidden, isAnimated: false)
@@ -317,6 +329,14 @@ extension BrowserController: BrowserPreviewViewDelegate {
     
     public func previewDidSingleTap(_ preview: BrowserPreviewView) {
         browserDidSingleTap(self)
+    }
+    
+    public func preview(_ preview: BrowserPreviewView, isLivePhotoEnabledFor identifier: String) -> Bool {
+        browser(self, isLivePhotoEnabledFor: identifier)
+    }
+    
+    public func preview(_ preview: BrowserPreviewView, didChangeLivePhotoEnabled enabled: Bool, for identifier: String) {
+        browser(self, didChangeLivePhotoEnabled: enabled, for: identifier)
     }
     
 }

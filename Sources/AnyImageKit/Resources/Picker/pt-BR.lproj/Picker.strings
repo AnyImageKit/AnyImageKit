@@ -33,3 +33,5 @@
 
 "EMPTY_ALBUM_PHOTO_TIP" = "Nenhuma foto no álbum";
 "EMPTY_ALBUM_VIDEO_TIP" = "Nenhum vídeo no álbum";
+"EDIT_WILL_CLOSE_LIVE_PHOTO" = "A edição desativará o efeito Live";
+"CONTINUE_EDIT" = "Continuar editando";

@@ -33,3 +33,5 @@
 
 "EMPTY_ALBUM_PHOTO_TIP" = "No photos in the album";
 "EMPTY_ALBUM_VIDEO_TIP" = "No videos in the album";
+"EDIT_WILL_CLOSE_LIVE_PHOTO" = "Editing will turn off the Live Photo effect";
+"CONTINUE_EDIT" = "Continue Editing";

@@ -22,6 +22,8 @@
 "PHOTO" = "Fotoğraf";
 "VIDEO" = "Video";
 "LIVE_PHOTO" = "CANLI";
+"LIVE_PHOTO_ON" = "Açık";
+"LIVE_PHOTO_OFF" = "Kapalı";
 "LOADING" = "Yükleniyor";
 "RELOAD" = "Yeniden Yükle";
 

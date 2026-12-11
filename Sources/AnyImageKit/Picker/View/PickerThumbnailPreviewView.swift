@@ -129,7 +129,9 @@ final class PickerThumbnailPreviewView: UIView {
     }
 
     private func asset(at index: Int) -> Asset? {
-        assetProvider?.asset(at: index)
+        guard let asset = assetProvider?.asset(at: index) else { return nil }
+        manager?.applyConvertedLivePhotoState(to: asset)
+        return asset
     }
     
     func reloadSelectionState() {

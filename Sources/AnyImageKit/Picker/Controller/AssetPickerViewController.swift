@@ -50,6 +50,7 @@ final class AssetPickerViewController: AnyImageViewController {
     private var photoLibraryRevision: UInt = 0
     private var albumQueryCache: [AlbumQueryKey: CachedAlbum] = [:]
     private(set) var didAppear: Bool = false
+    var indicatorFollowsContentOffset = false
     var didCollapseLimitedButton = false
     var lgAssetSortOption: LGAssetSortOption = .recentlyAdded
     
@@ -104,6 +105,8 @@ final class AssetPickerViewController: AnyImageViewController {
     
     private(set) lazy var indicatorView: PickerIndicatorView = {
         let view = PickerIndicatorView(frame: .zero)
+        view.alpha = manager.options.scrollIndicator == .horizontalBar ? 0 : 1
+        view.isHidden = true
         view.isUserInteractionEnabled = true
         view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(panIndicator(gr:))))
         return view
@@ -184,7 +187,6 @@ final class AssetPickerViewController: AnyImageViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         relayoutCollectionItemsIfNeeded()
-        lgUpdateToolBarLayout()
         if autoScrollToLatest {
             scrollToEnd()
             autoScrollToLatest = false
@@ -195,7 +197,6 @@ final class AssetPickerViewController: AnyImageViewController {
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         preferredCollectionWidth = .zero
-        lgUpdateToolBarLayout()
     }
     
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -285,7 +286,10 @@ final class AssetPickerViewController: AnyImageViewController {
     private func setupSection() {
         section.selectedEvent.delegate(on: self) { (self, model) in
             self.selectItem(model.index)
-            if self.manager.options.selectLimit == 1 && self.manager.selectedAssets.count == 1 {
+            // Only quickPick finishes picking on select; in preview mode the select button just toggles selection
+            if self.manager.options.selectionTapAction == .quickPick
+                && self.manager.options.selectLimit == 1
+                && self.manager.selectedAssets.count == 1 {
                 self.doneButtonTapped(self.toolBar.doneButton)
             }
         }
@@ -315,12 +319,9 @@ final class AssetPickerViewController: AnyImageViewController {
         UIView.performWithoutAnimation {
             section.config(album: album, columnCount: manager.options.columnNumber)
             scrollToEnd(animated: false)
+            updateIndicator()
         }
         collectionView.isUserInteractionEnabled = true
-        
-        if manager.options.scrollIndicator != .none && section.itemCount <= 50 {
-            indicatorView.isHidden = true
-        }
         
         if !filterBar.isHidden {
             filterTipsLabel.isHidden = (album?.count ?? 0) > 0
@@ -751,7 +752,13 @@ extension AssetPickerViewController: UIScrollViewDelegate {
     }
     
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        indicatorFollowsContentOffset = true
         showIndicator(true)
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        indicatorFollowsContentOffset = true
+        updateIndicator()
     }
     
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
@@ -807,6 +814,10 @@ extension AssetPickerViewController: PhotoPreviewControllerDelegate {
     func previewControllerDidClickDone(_ controller: PhotoPreviewController) {
         stopReloadAlbum = true
         delegate?.assetPickerDidFinishPicking(self)
+    }
+    
+    func previewControllerWillDisappear(_ controller: PhotoPreviewController) {
+        updateVisibleCellState()
     }
     
     func preview(_ controller: PhotoPreviewController, didChangeIndex index: Int) {

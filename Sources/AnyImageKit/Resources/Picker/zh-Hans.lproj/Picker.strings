@@ -33,3 +33,5 @@
 
 "EMPTY_ALBUM_PHOTO_TIP" = "相册内没有照片";
 "EMPTY_ALBUM_VIDEO_TIP" = "相册内没有视频";
+"EDIT_WILL_CLOSE_LIVE_PHOTO" = "编辑将关闭实况效果";
+"CONTINUE_EDIT" = "继续编辑";

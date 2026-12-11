@@ -33,3 +33,5 @@
 
 "EMPTY_ALBUM_PHOTO_TIP" = "Albümde hiç fotoğraf yok";
 "EMPTY_ALBUM_VIDEO_TIP" = "Albümde hiç video yok";
+"EDIT_WILL_CLOSE_LIVE_PHOTO" = "Düzenleme Canlı Fotoğraf efektini kapatacak";
+"CONTINUE_EDIT" = "Düzenlemeye devam et";

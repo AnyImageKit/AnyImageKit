@@ -17,7 +17,18 @@ extension PhotoPreviewController {
     @objc func editButtonTapped() {
         guard let asset = asset(at: currentIndex) else { return }
         trackObserver?.track(event: .pickerEdit, userInfo: [:])
-        if asset.mediaType == .photo {
+        if manager.shouldConfirmLivePhotoEdit(for: asset) {
+            confirmLivePhotoEdit(theme: manager.options.theme) { [weak self] in
+                self?.openPhotoEditor()
+            }
+            return
+        }
+        openPhotoEditor()
+    }
+    
+    private func openPhotoEditor() {
+        guard let asset = asset(at: currentIndex) else { return }
+        if asset.mediaType == .photo || asset.mediaType == .photoLive {
             if let image = asset._images[.initial] {
                 showEditor(image, identifier: asset.identifier)
             } else {
@@ -73,7 +84,11 @@ extension PhotoPreviewController: ImageEditorControllerDelegate {
         guard let photoData = try? Data(contentsOf: result.mediaURL) else { return }
         guard let photo = UIImage(data: photoData) else { return }
         guard let asset = asset(at: currentIndex) else { return }
-        asset._images[.edited] = result.isEdited ? photo : nil
+        let hadConvertedLivePhoto = manager.convertedLivePhotoImage(for: asset.identifier) != nil
+        manager.applyPhotoEdit(photo, isEdited: result.isEdited, to: asset)
+        if result.isEdited || hadConvertedLivePhoto {
+            reloadCurrentPreview()
+        }
         
         super.update(options: options)
         reloadThumbnailPreview()

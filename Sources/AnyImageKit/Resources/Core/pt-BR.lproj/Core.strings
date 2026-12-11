@@ -22,6 +22,8 @@
 "PHOTO" = "Foto";
 "VIDEO" = "Vídeo";
 "LIVE_PHOTO" = "LIVE";
+"LIVE_PHOTO_ON" = "Ativado";
+"LIVE_PHOTO_OFF" = "Desativado";
 "LOADING" = "Carregando";
 "RELOAD" = "Recarregar";
 

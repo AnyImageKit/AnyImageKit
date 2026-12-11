@@ -12,13 +12,11 @@ final public class LoadingiCloudView: UIView {
     
     private lazy var imageView: UIImageView = {
         let view = UIImageView(frame: .zero)
-        view.tintColor = UIColor.white
         return view
     }()
     
     private lazy var tipsLabel: UILabel = {
         let view = UILabel(frame: .zero)
-        view.textColor = UIColor.white
         view.font = UIFont.systemFont(ofSize: 12)
         return view
     }()
@@ -26,7 +24,6 @@ final public class LoadingiCloudView: UIView {
     private lazy var progressLabel: UILabel = {
         let view = UILabel(frame: .zero)
         view.text = "0%"
-        view.textColor = UIColor.white 
         view.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         return view
     }()
@@ -47,17 +44,17 @@ final public class LoadingiCloudView: UIView {
         addSubview(progressLabel)
         
         imageView.snp.makeConstraints { maker in
-            maker.left.equalToSuperview().offset(4)
+            maker.left.equalToSuperview().offset(5)
             maker.centerY.equalToSuperview()
-            maker.height.equalTo(20)
+            maker.width.height.equalTo(20)
         }
         tipsLabel.snp.makeConstraints { maker in
-            maker.left.equalTo(imageView.snp.right).offset(4).priority(.high)
+            maker.left.equalTo(imageView.snp.right).offset(5)
             maker.centerY.equalToSuperview()
         }
         progressLabel.snp.makeConstraints { maker in
-            maker.left.equalTo(tipsLabel.snp.right).offset(2)
-            maker.right.equalToSuperview().offset(-4)
+            maker.left.equalTo(tipsLabel.snp.right).offset(5)
+            maker.right.equalToSuperview().offset(-5)
             maker.centerY.equalToSuperview()
         }
     }
@@ -75,9 +72,6 @@ extension LoadingiCloudView: BrowserOptionsConfigurable {
         imageView.image = options.theme[icon: .iCloud]
         backgroundColor = options.theme[color: .background].withAlphaComponent(0.7)
         updateChildrenConfigurable(options: options)
-        
-        updateChildrenConfigurable(options: options)
-        
         options.theme.labelConfiguration[.loadingFromiCloudTips]?.configuration(tipsLabel)
         options.theme.labelConfiguration[.loadingFromiCloudProgress]?.configuration(progressLabel)
     }

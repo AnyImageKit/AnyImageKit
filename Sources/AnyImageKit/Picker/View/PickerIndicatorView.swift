@@ -62,7 +62,6 @@ final class PickerIndicatorView: UIView {
 extension PickerIndicatorView: PickerOptionsConfigurable {
     
     func update(options: PickerOptionsInfo) {
-        self.isHidden = options.scrollIndicator == .none
         indicatorImageView.isHidden = options.scrollIndicator != .verticalBar
         dateLabel.isHidden = options.scrollIndicator != .horizontalBar
         indicatorImageView.image = options.theme[icon: .indicator]

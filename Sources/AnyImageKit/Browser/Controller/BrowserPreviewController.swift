@@ -70,7 +70,12 @@ open class BrowserPreviewController: AnyImageViewController, BrowserChildControl
     
     /// Configures the controller with a resource model.
     open func config(_ model: BrowserResource) {
+        let oldDelegate = previewView.delegate
+        if previewView.superview != nil {
+            previewView.removeFromSuperview()
+        }
         previewView = createPreview(with: getMediaType(resource: model))
+        previewView.delegate = oldDelegate
         
         view.addSubview(previewView)
         previewView.snp.makeConstraints { make in

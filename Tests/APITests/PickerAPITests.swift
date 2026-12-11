@@ -102,6 +102,7 @@ class PickerAPITests: XCTestCase {
         theme[icon: .checkOn] = UIImage()
         theme[icon: .iCloud] = UIImage()
         theme[icon: .livePhoto] = UIImage()
+        theme[icon: .livePhotoSlash] = UIImage()
         theme[icon: .photoEdited] = UIImage()
         theme[icon: .pickerCircle] = UIImage()
         theme[icon: .returnButton] = UIImage()

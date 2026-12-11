@@ -146,11 +146,11 @@ extension AssetPickerViewController {
 
         lgView.previewButton.configuration?.image = options.theme[icon: .previewButton]
         lgView.previewButton.accessibilityLabel = options.theme[string: .preview]
-        options.theme.applyBarButtonConfiguration(.preview, to: lgView.previewButton)
+        options.theme.applyGlassButtonConfiguration(.preview, to: lgView.previewButton)
 
         lgView.moreButton.configuration?.image = options.theme[icon: .moreButton]
         lgView.moreButton.accessibilityLabel = options.theme[string: .pickerMoreOptions]
-        options.theme.applyBarButtonConfiguration(.more, to: lgView.moreButton)
+        options.theme.applyGlassButtonConfiguration(.more, to: lgView.moreButton)
     }
 
     private func makeLGToolBarMenu() -> UIMenu {
@@ -344,10 +344,6 @@ extension AssetPickerViewController {
         let clampedOffsetY = min(max(targetOffsetY, minOffsetY), maxOffsetY)
         
         collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: clampedOffsetY), animated: false)
-    }
-    
-    func lgUpdateToolBarLayout() {
-        guard #available(iOS 26.0, *), !manager.options.designRequiresCompatibility else { return }
     }
     
     private func refreshLGMoreMenu() {
