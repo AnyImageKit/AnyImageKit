@@ -9,6 +9,19 @@
 import UIKit
 
 struct ScreenHelper {
+    static let isFoldable: Bool = {
+        let identifier: String
+        #if targetEnvironment(simulator)
+        identifier = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
+        #else
+        var systemInfo = utsname()
+        guard uname(&systemInfo) == 0 else { return false }
+        identifier = withUnsafeBytes(of: &systemInfo.machine) { bytes in
+            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
+        #endif
+        return identifier == "iPhone19,4"
+    }()
     
     static var windowScene: UIWindowScene? {
         let connectedScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }

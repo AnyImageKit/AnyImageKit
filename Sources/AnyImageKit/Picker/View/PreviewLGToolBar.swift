@@ -38,6 +38,12 @@ final class PreviewLGToolBar: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         setupView()
+        if #available(iOS 26.0, *) {
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (toolBar: PreviewLGToolBar, _) in
+                guard toolBar.originalSelected, let options = toolBar.options else { return }
+                toolBar.applyOriginalStyle(options: options)
+            }
+        }
     }
     
     required init?(coder: NSCoder) {
@@ -117,18 +123,28 @@ extension PreviewLGToolBar: PickerOptionsConfigurable {
                         font: .systemFont(ofSize: 16))
         // Reapplied on every original-image toggle. The theme closure must be idempotent.
         options.theme.applyGlassButtonConfiguration(.originalImage, to: originalButton)
-        restoreOriginalCheckImage(image)
+        let tintColor = originalSelected ? options.theme[color: .primary] : nil
+        restoreOriginalCheckImage(image, tintColor: tintColor)
     }
     
-    private func restoreOriginalCheckImage(_ image: UIImage?) {
+    private func restoreOriginalCheckImage(_ image: UIImage?, tintColor: UIColor?) {
         if #available(iOS 26.0, *) {
+            var checkImage = image
+            if let tintColor {
+                // Keep the checkmark color independent of the glass button's foreground styling.
+                let resolvedTint = tintColor.resolvedColor(with: traitCollection)
+                checkImage = image?.withTintColor(resolvedTint, renderingMode: .alwaysOriginal)
+            }
             var config = originalButton.configuration
-            config?.image = image
+            config?.image = checkImage
             config?.imagePlacement = .leading
-            config?.imagePadding = image == nil ? 0 : 6
+            config?.imagePadding = checkImage == nil ? 0 : 6
             originalButton.configuration = config
         } else {
             originalButton.setImage(image, for: .normal)
+            if let tintColor {
+                originalButton.tintColor = tintColor
+            }
         }
     }
     

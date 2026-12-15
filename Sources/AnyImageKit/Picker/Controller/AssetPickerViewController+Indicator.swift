@@ -107,7 +107,7 @@ extension AssetPickerViewController {
                 self.filterBar.alpha = hiddenToolBar ? 0.01 : 1
                 self.toolBar.alpha = hiddenToolBar ? 0.01 : 1
                 self.lgView.toolBar.alpha = hiddenToolBar ? 0.01 : 1
-                if Self.isIPhoneDuo, #available(iOS 26.0, *), !self.manager.options.designRequiresCompatibility {
+                if ScreenHelper.isFoldable, #available(iOS 26.0, *), !self.manager.options.designRequiresCompatibility {
                     self.navigationController?.toolbar.alpha = hiddenToolBar ? 0.01 : 1
                 }
                 self.lgView.limitedButton.alpha = hiddenToolBar ? 0.01 : 1

@@ -20,20 +20,6 @@ protocol AssetPickerViewControllerDelegate: AnyObject {
 
 final class AssetPickerViewController: AnyImageViewController {
 
-    static let isIPhoneDuo: Bool = {
-        let identifier: String
-        #if targetEnvironment(simulator)
-        identifier = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
-        #else
-        var systemInfo = utsname()
-        guard uname(&systemInfo) == 0 else { return false }
-        identifier = withUnsafeBytes(of: &systemInfo.machine) { bytes in
-            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
-        }
-        #endif
-        return identifier == "iPhone19,4"
-    }()
-
     private struct AlbumQueryKey: Hashable {
         let identifier: String
         let filterRawValue: Int
@@ -627,12 +613,12 @@ extension AssetPickerViewController {
     }
 
     var widthBasedColumnCount: Int? {
-        guard Self.isIPhoneDuo || traitCollection.userInterfaceIdiom == .pad else { return nil }
+        guard ScreenHelper.isFoldable || traitCollection.userInterfaceIdiom == .pad else { return nil }
         let width = section.defaultSafeSizeProvider.size.width
         guard width > 0 else { return nil }
 
-        let minimumTileWidth: CGFloat = Self.isIPhoneDuo ? 118 : 135
-        let maximumColumnCount = Self.isIPhoneDuo ? 6 : 8
+        let minimumTileWidth: CGFloat = ScreenHelper.isFoldable ? 118 : 135
+        let maximumColumnCount = ScreenHelper.isFoldable ? 6 : 8
         let spacing = section.minimumInteritemSpacing
         let count = Int((width + spacing) / (minimumTileWidth + spacing))
         return min(max(count, 3), maximumColumnCount)

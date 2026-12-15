@@ -29,7 +29,7 @@ extension AssetPickerViewController {
         
         navigationItem.titleView = lgView.albumButton
         #if canImport(UIKit, _version: 9127.0.84)
-        if #available(iOS 27.0, *), Self.isIPhoneDuo {
+        if #available(iOS 27.0, *), ScreenHelper.isFoldable {
             navigationItem.navigationBarMinimization.minimizationBehavior = .never
         }
         #endif
@@ -116,7 +116,7 @@ extension AssetPickerViewController {
 
         // The vertical bar APIs first shipped in the iOS 27.1 SDK.
         #if canImport(UIKit, _version: 9127.0.85)
-        if #available(iOS 27.1, *), Self.isIPhoneDuo {
+        if #available(iOS 27.1, *), ScreenHelper.isFoldable {
             registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (picker: AssetPickerViewController, _) in
                 picker.view.setNeedsLayout()
             }
@@ -126,7 +126,7 @@ extension AssetPickerViewController {
 
     func lgUpdateToolBarPlacement() {
         #if canImport(UIKit, _version: 9127.0.85)
-        guard #available(iOS 27.1, *), Self.isIPhoneDuo, !manager.options.designRequiresCompatibility else { return }
+        guard #available(iOS 27.1, *), ScreenHelper.isFoldable, !manager.options.designRequiresCompatibility else { return }
         let usesVerticalBar = traitCollection.verticalBarEdge != .unspecified
         if usesVerticalBar != lgView.previewToolBar.isHidden {
             view.backgroundColor = usesVerticalBar ? collectionView.backgroundColor : manager.options.theme[color: .toolBar]

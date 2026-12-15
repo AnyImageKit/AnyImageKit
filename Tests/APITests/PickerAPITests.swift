@@ -269,7 +269,12 @@ class PickerAPITests: XCTestCase {
             button.configuration = config
         }
         let checkOff = UIImage(systemName: "circle")
-        let checkOn = UIImage(systemName: "checkmark.circle")
+        let checkOn = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { context in
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }.withRenderingMode(.alwaysTemplate)
+        let primaryColor = UIColor.magenta
+        theme[color: .primary] = primaryColor
         theme[icon: .checkOff] = checkOff
         theme[icon: .checkOn] = checkOn
         theme.configurationGlassButton(for: .originalImage) { button in
@@ -313,7 +318,13 @@ class PickerAPITests: XCTestCase {
         XCTAssertEqual(toolBar.originalButton.configuration?.titleTextAttributesTransformer?(AttributeContainer()).font, .systemFont(ofSize: 16))
         XCTAssertTrue(toolBar.originalButton.configuration?.image === checkOff)
         toolBar.setOriginalSelected(true)
-        XCTAssertTrue(toolBar.originalButton.configuration?.image === checkOn)
+        let selectedImage = toolBar.originalButton.configuration?.image
+        let expectedImage = checkOn.withTintColor(primaryColor, renderingMode: .alwaysOriginal)
+        XCTAssertEqual(selectedImage?.renderingMode, .alwaysOriginal)
+        XCTAssertEqual(selectedImage?.pngData(), expectedImage.pngData())
+        XCTAssertEqual(toolBar.originalButton.configuration?.baseForegroundColor, theme[color: .text])
+        toolBar.setOriginalSelected(false)
+        XCTAssertTrue(toolBar.originalButton.configuration?.image === checkOff)
         XCTAssertEqual(toolBar.doneButton.configuration?.titleTextAttributesTransformer?(AttributeContainer()).font, .systemFont(ofSize: 18, weight: .bold))
     }
     
