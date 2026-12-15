@@ -10,13 +10,14 @@ import UIKit
 
 final class AssetLGView: UIView {
     
-    let toolBar = UIToolbar()
+    let toolBar = UIView()
+    let previewToolBar = UIToolbar()
+    let moreToolBar = UIToolbar()
     var closeButton = UIBarButtonItem()
     var doneButton = UIBarButtonItem()
     var previewButton = UIBarButtonItem()
     var moreButton = UIBarButtonItem()
-    let filterBarContainer = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 48))
-    private var filterBarWidthConstraint: NSLayoutConstraint?
+    let limitedBarButton = UIBarButtonItem()
     private var albumTitle: String?
     private var options: PickerOptionsInfo?
     private var didCollapseLimitedButton = false
@@ -52,23 +53,6 @@ final class AssetLGView: UIView {
         return view
     }()
     
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        setupFilterBarContainer()
-    }
-    
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-    
-    func updateFilterBarWidth(_ width: CGFloat) {
-        let finalWidth = max(width, 120)
-        guard filterBarWidthConstraint?.constant != finalWidth else { return }
-        filterBarContainer.frame.size = CGSize(width: finalWidth, height: 48)
-        filterBarWidthConstraint?.constant = finalWidth
-        filterBarContainer.layoutIfNeeded()
-    }
-    
     func setAlbumTitle(_ title: String) {
         albumTitle = title
         refreshAlbumButton()
@@ -85,13 +69,6 @@ final class AssetLGView: UIView {
         limitedButton.configuration = config
     }
     
-    private func setupFilterBarContainer() {
-        filterBarContainer.backgroundColor = .clear
-        filterBarContainer.translatesAutoresizingMaskIntoConstraints = false
-        filterBarWidthConstraint = filterBarContainer.widthAnchor.constraint(equalToConstant: 200)
-        filterBarWidthConstraint?.isActive = true
-        filterBarContainer.heightAnchor.constraint(equalToConstant: 48).isActive = true
-    }
 }
 
 extension AssetLGView: PickerOptionsConfigurable {

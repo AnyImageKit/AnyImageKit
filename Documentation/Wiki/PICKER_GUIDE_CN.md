@@ -102,9 +102,7 @@ func imagePicker(_ picker: ImagePickerController, didFinishPicking result: Picke
 
 `autoCalculateColumnNumber` 是否允许自动计算 `columnNumber`，默认**开启**。
 
-在 iOS 平台，一行可展示的资源数量以 `columnNumber` 为准；
-
-在 iPadOS 平台，将根据设备方向、大小进行自动计算。
+开启时，iPhone Duo 和 iPad 按网格可用宽度计算列数。iPhone Duo 内屏全尺寸布局下，横屏为 6 列，竖屏为 5 列。关闭时以及在其他设备上，使用 `columnNumber`。
 
 
 

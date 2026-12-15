@@ -26,7 +26,7 @@ final class AssetSection: SKCSectionProtocol, SKCViewDataSourcePrefetchingProtoc
     
     private let manager: PickerManager
     private var album: Album?
-    private var columnCount: CGFloat = 4
+    var columnCount: Int
     private var hasCamera = false
     
     var itemOffset: Int {
@@ -45,6 +45,7 @@ final class AssetSection: SKCSectionProtocol, SKCViewDataSourcePrefetchingProtoc
     
     init(manager: PickerManager) {
         self.manager = manager
+        self.columnCount = manager.options.columnNumber
     }
     
 }
@@ -52,9 +53,8 @@ final class AssetSection: SKCSectionProtocol, SKCViewDataSourcePrefetchingProtoc
 // MARK: - Public function
 extension AssetSection {
     
-    func config(album: Album?, columnCount: Int) {
+    func config(album: Album?) {
         self.album = album
-        self.columnCount = CGFloat(columnCount)
         self.hasCamera = album?.hasCamera ?? false
         reload()
     }
@@ -111,6 +111,7 @@ extension AssetSection {
     func itemSize(at row: Int) -> CGSize {
         let size = defaultSafeSizeProvider.size
         let spacing: CGFloat = 2
+        let columnCount = CGFloat(columnCount)
         // Use floor so the total width never exceeds the available row width.
         let itemWidth = max(0, floor((size.width - (columnCount - 1) * spacing) / columnCount))
         return CGSize(width: itemWidth, height: itemWidth)

@@ -20,6 +20,20 @@ protocol AssetPickerViewControllerDelegate: AnyObject {
 
 final class AssetPickerViewController: AnyImageViewController {
 
+    static let isIPhoneDuo: Bool = {
+        let identifier: String
+        #if targetEnvironment(simulator)
+        identifier = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? ""
+        #else
+        var systemInfo = utsname()
+        guard uname(&systemInfo) == 0 else { return false }
+        identifier = withUnsafeBytes(of: &systemInfo.machine) { bytes in
+            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
+        #endif
+        return identifier == "iPhone19,4"
+    }()
+
     private struct AlbumQueryKey: Hashable {
         let identifier: String
         let filterRawValue: Int
@@ -93,7 +107,7 @@ final class AssetPickerViewController: AnyImageViewController {
         view.originalButton.isSelected = manager.useOriginalImage
         view.originalButton.addTarget(self, action: #selector(originalImageButtonTapped(_:)), for: .touchUpInside)
         view.doneButton.addTarget(self, action: #selector(doneButtonTapped(_:)), for: .touchUpInside)
-        view.permissionLimitedView.limitedButton.addTarget(self, action: #selector(limitedButtonTapped(_:)), for: .touchUpInside)
+        view.permissionLimitedView.limitedButton.addTarget(self, action: #selector(limitedButtonTapped), for: .touchUpInside)
         return view
     }()
     
@@ -183,10 +197,22 @@ final class AssetPickerViewController: AnyImageViewController {
         super.viewDidAppear(animated)
         didAppear = true
     }
-    
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if toolbarItems != nil {
+            navigationController?.setToolbarHidden(true, animated: animated)
+        }
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        lgUpdateToolBarPlacement()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        lgUpdateToolBarLayout()
+        relayoutCollectionItemsIfNeeded()
         if autoScrollToLatest {
             scrollToEnd()
             autoScrollToLatest = false
@@ -194,6 +220,22 @@ final class AssetPickerViewController: AnyImageViewController {
         updateIndicator()
     }
     
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        preferredCollectionWidth = .zero
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        let scrollAnchor = captureLGScrollAnchor()
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.invalidateCollectionItemSizes()
+        }, completion: { [weak self] _ in
+            self?.invalidateCollectionItemSizes()
+            self?.restoreLGScrollAnchor(scrollAnchor)
+        })
+    }
+
     override var preferredStatusBarStyle: UIStatusBarStyle {
         return UIStatusBarStyle(style: manager.options.theme.style)
     }
@@ -228,11 +270,13 @@ final class AssetPickerViewController: AnyImageViewController {
         setupToolBar()
         
         collectionView.snp.makeConstraints { maker in
-            maker.edges.equalToSuperview()
+            let safeArea = view.safeAreaLayoutGuide
+            maker.top.bottom.equalToSuperview()
+            maker.leading.trailing.equalTo(safeArea)
         }
         indicatorView.snp.makeConstraints { make in
             make.top.equalTo(collectionView)
-            make.right.equalToSuperview()
+            make.right.equalTo(collectionView)
             make.width.equalTo(52)
             make.height.equalTo(55)
         }
@@ -300,9 +344,11 @@ final class AssetPickerViewController: AnyImageViewController {
         }
         
         UIView.performWithoutAnimation {
-            section.config(album: album, columnCount: manager.options.columnNumber)
+            section.columnCount = effectiveColumnCount
+            section.config(album: album)
             scrollToEnd(animated: false)
             updateIndicator()
+            refreshLGMoreMenu()
         }
         collectionView.isUserInteractionEnabled = true
         
@@ -572,6 +618,50 @@ extension AssetPickerViewController {
         toolBarSetEnable(!manager.selectedAssets.isEmpty)
     }
     
+    private var effectiveColumnCount: Int {
+        guard manager.options.autoCalculateColumnNumber,
+              let widthBasedColumnCount else {
+            return manager.options.columnNumber
+        }
+        return widthBasedColumnCount
+    }
+
+    var widthBasedColumnCount: Int? {
+        guard Self.isIPhoneDuo || traitCollection.userInterfaceIdiom == .pad else { return nil }
+        let width = section.defaultSafeSizeProvider.size.width
+        guard width > 0 else { return nil }
+
+        let minimumTileWidth: CGFloat = Self.isIPhoneDuo ? 118 : 135
+        let maximumColumnCount = Self.isIPhoneDuo ? 6 : 8
+        let spacing = section.minimumInteritemSpacing
+        let count = Int((width + spacing) / (minimumTileWidth + spacing))
+        return min(max(count, 3), maximumColumnCount)
+    }
+
+    private func relayoutCollectionItemsIfNeeded() {
+        let width = collectionView.bounds.width
+        guard width > 0,
+              abs(width - preferredCollectionWidth) > 0.5 || section.columnCount != effectiveColumnCount else { return }
+        let scrollAnchor = captureLGScrollAnchor()
+        invalidateCollectionItemSizes()
+        restoreLGScrollAnchor(scrollAnchor)
+    }
+
+    func invalidateCollectionItemSizes() {
+        preferredCollectionWidth = collectionView.bounds.width
+        let columnCount = effectiveColumnCount
+        let didChangeColumnCount = section.columnCount != columnCount
+        section.columnCount = columnCount
+        let context = UICollectionViewFlowLayoutInvalidationContext()
+        context.invalidateFlowLayoutDelegateMetrics = true
+        context.invalidateFlowLayoutAttributes = true
+        collectionView.collectionViewLayout.invalidateLayout(with: context)
+        collectionView.layoutIfNeeded()
+        if didChangeColumnCount || widthBasedColumnCount != nil {
+            refreshLGMoreMenu()
+        }
+    }
+
     func scrollToEnd(animated: Bool = false) {
         if manager.options.orderByDate == .asc {
             collectionView.scrollToLast(at: .bottom, animated: animated)
@@ -608,14 +698,9 @@ extension AssetPickerViewController {
     
     @objc private func containerSizeDidChange(_ sender: Notification) {
         containerSize = (sender.userInfo?[containerSizeKey] as? CGSize) ?? ScreenHelper.mainBounds.size
-        guard collectionView.visibleCells.count > 0 else { return }
-        let visibleCellRows = collectionView.visibleCells.map{ $0.tag }.sorted()
-        let row = visibleCellRows[visibleCellRows.count / 2]
-        let indexPath = IndexPath(row: row, section: 0)
-        reloadData(animated: false)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            self.collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
-        }
+        let scrollAnchor = captureLGScrollAnchor()
+        invalidateCollectionItemSizes()
+        restoreLGScrollAnchor(scrollAnchor)
     }
     
     @objc private func didSyncAsset(_ sender: Notification) {
@@ -780,6 +865,7 @@ extension AssetPickerViewController: PhotoPreviewControllerDelegate {
     
     func previewController(_ controller: PhotoPreviewController, useOriginalImage: Bool) {
         toolBar.originalButton.isSelected = useOriginalImage
+        refreshLGMoreMenu()
     }
     
     func previewControllerDidClickDone(_ controller: PhotoPreviewController) {

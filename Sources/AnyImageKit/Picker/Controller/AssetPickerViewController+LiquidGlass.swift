@@ -9,7 +9,7 @@
 import UIKit
 import Photos
 
-private struct LGScrollAnchor {
+struct LGScrollAnchor {
     let indexPath: IndexPath
     let relativePositionInCell: CGFloat
     let viewportAnchorY: CGFloat
@@ -28,6 +28,11 @@ extension AssetPickerViewController {
         navigationItem.rightBarButtonItem = lgView.doneButton
         
         navigationItem.titleView = lgView.albumButton
+        #if canImport(UIKit, _version: 9127.0.84)
+        if #available(iOS 27.0, *), Self.isIPhoneDuo {
+            navigationItem.navigationBarMinimization.minimizationBehavior = .never
+        }
+        #endif
         lgUpdateBarButtonAppearance(options: manager.options)
     }
     
@@ -54,29 +59,40 @@ extension AssetPickerViewController {
     func lgSetupToolBar() {
         guard #available(iOS 26.0, *), !manager.options.designRequiresCompatibility else { return }
         
-        lgView.filterBarContainer.isHidden = !showsMediaTypeFilterBar
+        let safeArea = view.safeAreaLayoutGuide
+        view.addSubview(lgView.toolBar)
+        lgView.toolBar.snp.makeConstraints { make in
+            make.leading.trailing.bottom.equalTo(safeArea)
+            make.height.equalTo(48)
+        }
+
+        lgView.toolBar.addSubview(lgView.previewToolBar)
+        lgView.previewToolBar.snp.makeConstraints { make in
+            make.leading.centerY.equalToSuperview()
+            make.width.equalTo(72)
+        }
+        lgView.toolBar.addSubview(lgView.moreToolBar)
+        lgView.moreToolBar.snp.makeConstraints { make in
+            make.centerY.width.equalTo(lgView.previewToolBar)
+            make.trailing.equalToSuperview()
+        }
+
         if showsMediaTypeFilterBar {
             filterBar.update(options: manager.options)
-            if filterBar.superview !== lgView.filterBarContainer {
-                lgView.filterBarContainer.addSubview(filterBar)
-                filterBar.snp.makeConstraints { make in
-                    make.edges.equalToSuperview()
-                }
+            lgView.toolBar.addSubview(filterBar)
+            filterBar.snp.makeConstraints { make in
+                make.center.equalToSuperview()
+                make.leading.greaterThanOrEqualTo(lgView.previewToolBar.snp.trailing)
+                make.trailing.lessThanOrEqualTo(lgView.moreToolBar.snp.leading)
+                make.width.lessThanOrEqualTo(280)
+                make.width.equalTo(280).priority(.high)
             }
-        } else {
-            filterBar.removeFromSuperview()
         }
-        
-        view.addSubview(lgView.toolBar)
-        lgView.toolBar.snp.makeConstraints { maker in
-            maker.left.right.equalToSuperview()
-            maker.bottom.equalTo(view.safeAreaLayoutGuide)
-        }
-        
-        lgView.limitedButton.addTarget(self, action: #selector(limitedButtonTapped(_:)), for: .touchUpInside)
+
+        lgView.limitedButton.addTarget(self, action: #selector(limitedButtonTapped), for: .touchUpInside)
         view.addSubview(lgView.limitedButton)
         lgView.limitedButton.snp.makeConstraints { make in
-            make.left.right.equalToSuperview().inset(15)
+            make.left.right.equalTo(safeArea).inset(15)
             make.bottom.equalTo(lgView.toolBar.snp.top).offset(-16)
             make.height.equalTo(48)
         }
@@ -92,60 +108,108 @@ extension AssetPickerViewController {
         lgView.previewButton.width = 44
         lgView.moreButton = UIBarButtonItem(image: manager.options.theme[icon: .moreButton], primaryAction: nil, menu: makeLGToolBarMenu())
         lgView.moreButton.width = 44
+        lgView.limitedBarButton.target = self
+        lgView.limitedBarButton.action = #selector(limitedButtonTapped)
         lgUpdateBarButtonAppearance(options: manager.options)
-        if showsMediaTypeFilterBar {
-            let leadingSpace = UIBarButtonItem(barButtonSystemItem: .fixedSpace, target: nil, action: nil)
-            leadingSpace.width = 8
-            let trailingSpace = UIBarButtonItem(barButtonSystemItem: .fixedSpace, target: nil, action: nil)
-            trailingSpace.width = 8
-            let filterItem = UIBarButtonItem(customView: lgView.filterBarContainer)
-            #if compiler(>=6.4)
-            if #available(iOS 27.0, *) {
-                // The segmented control supplies its own padding. Additional bar-item
-                // padding can push this full-width custom view into the overflow menu.
-                filterItem.isPaddingRemoved = true
-                filterItem.visibilityPriority = .high
+        lgView.previewToolBar.items = [lgView.previewButton]
+        lgView.moreToolBar.items = [lgView.moreButton]
+
+        // The vertical bar APIs first shipped in the iOS 27.1 SDK.
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.1, *), Self.isIPhoneDuo {
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (picker: AssetPickerViewController, _) in
+                picker.view.setNeedsLayout()
             }
-            #endif
-            
-            lgView.toolBar.items = [
-                lgView.previewButton,
-                leadingSpace,
-                filterItem,
-                trailingSpace,
-                lgView.moreButton
-            ]
-        } else {
-            let flexibleSpace = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-            
-            lgView.toolBar.items = [
-                lgView.previewButton,
-                flexibleSpace,
-                lgView.moreButton
-            ]
         }
-        
-        lgUpdateToolBarLayout()
+        #endif
+    }
+
+    func lgUpdateToolBarPlacement() {
+        #if canImport(UIKit, _version: 9127.0.85)
+        guard #available(iOS 27.1, *), Self.isIPhoneDuo, !manager.options.designRequiresCompatibility else { return }
+        let usesVerticalBar = traitCollection.verticalBarEdge != .unspecified
+        if usesVerticalBar != lgView.previewToolBar.isHidden {
+            view.backgroundColor = usesVerticalBar ? collectionView.backgroundColor : manager.options.theme[color: .toolBar]
+
+            if usesVerticalBar {
+                lgView.previewToolBar.items = nil
+                lgView.moreToolBar.items = nil
+                lgView.previewButton.axisBehavior = .verticalPreferred
+                lgView.moreButton.axisBehavior = .verticalPreferred
+                toolbarItems = lgVerticalToolBarItems()
+            } else {
+                toolbarItems = nil
+                lgView.previewButton.axisBehavior = .automatic
+                lgView.moreButton.axisBehavior = .automatic
+                lgView.previewToolBar.items = [lgView.previewButton]
+                lgView.moreToolBar.items = [lgView.moreButton]
+            }
+
+            lgView.previewToolBar.isHidden = usesVerticalBar
+            lgView.moreToolBar.isHidden = usesVerticalBar
+            if didCollapseLimitedButton {
+                lgView.limitedButton.isHidden = usesVerticalBar
+            }
+            lgView.previewToolBar.snp.updateConstraints { make in
+                make.width.equalTo(usesVerticalBar ? 0 : 72)
+            }
+        }
+        if let navigationController,
+           navigationController.topViewController === self,
+           navigationController.isToolbarHidden == usesVerticalBar {
+            navigationController.setToolbarHidden(!usesVerticalBar, animated: false)
+        }
+        #endif
     }
     
     func updateLimitedButton() {
         guard #available(iOS 26.0, *), !manager.options.designRequiresCompatibility else { return }
-        guard !didCollapseLimitedButton else { return }
-        guard lgView.limitedButton.frame.width > 48, didAppear else { return }
+        let button = lgView.limitedButton
+        guard !didCollapseLimitedButton, !button.isHidden, button.frame.width > 48, didAppear else { return }
         didCollapseLimitedButton = true
+        if lgView.previewToolBar.isHidden {
+            setToolbarItems(lgVerticalToolBarItems(), animated: true)
+            UIView.animate(withDuration: 0.25, animations: {
+                button.alpha = 0
+            }, completion: { _ in
+                button.isHidden = self.lgView.previewToolBar.isHidden
+                self.collapseLGLimitedButton()
+                button.alpha = self.manager.options.scrollIndicator == .verticalBar && self.indicatorView.inPan ? 0.01 : 1
+            })
+            return
+        }
+
         UIView.animate(withDuration: 0.25) {
-            self.lgView.collapseLimitedButtonTitle()
-            self.lgView.limitedButton.snp.remakeConstraints { make in
-                make.left.equalToSuperview().inset(15)
-                make.bottom.equalTo(self.lgView.toolBar.snp.top).offset(-16)
-                make.width.height.equalTo(48)
-            }
+            self.collapseLGLimitedButton()
             self.view.layoutIfNeeded()
         }
+    }
+
+    @available(iOS 26.0, *)
+    private func collapseLGLimitedButton() {
+        lgView.collapseLimitedButtonTitle()
+        lgView.limitedButton.snp.remakeConstraints { make in
+            make.left.equalTo(view.safeAreaLayoutGuide).offset(15)
+            make.bottom.equalTo(lgView.toolBar.snp.top).offset(-16)
+            make.width.height.equalTo(48)
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func lgVerticalToolBarItems() -> [UIBarButtonItem] {
+        var items: [UIBarButtonItem] = [.flexibleSpace()]
+        if didCollapseLimitedButton {
+            items += [lgView.limitedBarButton, .fixedSpace()]
+        }
+        items += [lgView.previewButton, .fixedSpace(), lgView.moreButton]
+        return items
     }
     
     func lgUpdateBarButtonAppearance(options: PickerOptionsInfo) {
         guard #available(iOS 26.0, *), !options.designRequiresCompatibility else { return }
+
+        lgView.limitedBarButton.image = lgView.limitedButton.configuration?.image
+        lgView.limitedBarButton.accessibilityLabel = options.theme[string: .pickerLimitedPhotosPermissionButtonTitle]
 
         lgView.closeButton.image = options.theme[icon: .closeButton]
         lgView.closeButton.accessibilityLabel = options.theme[string: .cancel]
@@ -227,34 +291,18 @@ extension AssetPickerViewController {
     }
     
     private var lgColumnNumberLevels: [Int] {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            let availableWidth = max(view.bounds.width, ScreenHelper.mainBounds.width)
-            let widthBasedMax = max(3, Int(availableWidth / 135))
-            return Array(3...min(8, widthBasedMax))
+        if let widthBasedColumnCount {
+            return Array(3...max(widthBasedColumnCount, section.columnCount))
         }
         return [3, 4, 5]
     }
     
     private func lgCurrentColumnLevelIndex(in levels: [Int]) -> Int {
-        let currentColumnCount = lgCurrentDisplayedColumnCount()
+        let currentColumnCount = section.columnCount
         guard let index = levels.firstIndex(of: currentColumnCount) else {
             return levels.enumerated().min(by: { abs($0.element - currentColumnCount) < abs($1.element - currentColumnCount) })?.offset ?? 0
         }
         return index
-    }
-    
-    private func lgCurrentDisplayedColumnCount() -> Int {
-        let visibleIndexPaths = collectionView.indexPathsForVisibleItems.sorted()
-        guard let indexPath = visibleIndexPaths.first,
-              let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
-              frame.width > 0 else {
-            return manager.options.columnNumber
-        }
-        
-        let availableWidth = collectionView.bounds.width - collectionView.contentInset.left - collectionView.contentInset.right
-        let spacing = section.minimumInteritemSpacing
-        let count = Int(round((availableWidth + spacing) / (frame.width + spacing)))
-        return max(1, count)
     }
     
     private func toggleLGOriginalImage() {
@@ -269,30 +317,16 @@ extension AssetPickerViewController {
         let currentLevelIndex = lgCurrentColumnLevelIndex(in: columnLevels)
         let newIndex = min(max(currentLevelIndex + delta, 0), columnLevels.count - 1)
         let newValue = columnLevels[newIndex]
-        guard newValue != manager.options.columnNumber else { return }
+        guard newValue != section.columnCount else { return }
         
         let scrollAnchor = captureLGScrollAnchor()
         
         manager.options.autoCalculateColumnNumber = false
         manager.options.columnNumber = newValue
-        lgReloadDataWithoutScrolling()
-        restoreLGScrollAnchor(scrollAnchor)
-        refreshLGMoreMenu()
-    }
-    
-    private func lgReloadDataWithoutScrolling() {
-        collectionView.isUserInteractionEnabled = false
         UIView.performWithoutAnimation {
-            section.config(album: album, columnCount: manager.options.columnNumber)
-            collectionView.manager.reload(section)
-            collectionView.collectionViewLayout.invalidateLayout()
-            collectionView.layoutIfNeeded()
+            invalidateCollectionItemSizes()
         }
-        collectionView.isUserInteractionEnabled = true
-        
-        if manager.options.scrollIndicator != .none && section.itemCount <= 50 {
-            indicatorView.isHidden = true
-        }
+        restoreLGScrollAnchor(scrollAnchor)
     }
     
     private func changeLGAssetSortOption(_ option: LGAssetSortOption) {
@@ -302,7 +336,7 @@ extension AssetPickerViewController {
         refreshLGMoreMenu()
     }
     
-    private func captureLGScrollAnchor() -> LGScrollAnchor? {
+    func captureLGScrollAnchor() -> LGScrollAnchor? {
         let minOffsetY = -collectionView.adjustedContentInset.top
         let maxOffsetY = max(minOffsetY, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
         let epsilon: CGFloat = 2
@@ -339,7 +373,7 @@ extension AssetPickerViewController {
                               viewportAnchorY: viewportAnchorY)
     }
     
-    private func restoreLGScrollAnchor(_ anchor: LGScrollAnchor?) {
+    func restoreLGScrollAnchor(_ anchor: LGScrollAnchor?) {
         guard let anchor else { return }
         
         collectionView.layoutIfNeeded()
@@ -358,18 +392,7 @@ extension AssetPickerViewController {
         collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: clampedOffsetY), animated: false)
     }
     
-    func lgUpdateToolBarLayout() {
-        guard #available(iOS 26.0, *), !manager.options.designRequiresCompatibility else { return }
-        guard showsMediaTypeFilterBar else { return }
-        guard lgView.toolBar.bounds.width > 0 else { return }
-        let horizontalMargins = lgView.toolBar.layoutMargins.left + lgView.toolBar.layoutMargins.right
-        let buttonReservedWidth: CGFloat = 72
-        let availableWidth = lgView.toolBar.bounds.width - horizontalMargins - buttonReservedWidth - buttonReservedWidth - 8 - 8
-        let filterHorizontalInset: CGFloat = 16
-        lgView.updateFilterBarWidth(availableWidth - filterHorizontalInset * 2)
-    }
-    
-    private func refreshLGMoreMenu() {
+    func refreshLGMoreMenu() {
         guard #available(iOS 26.0, *), !manager.options.designRequiresCompatibility else { return }
         lgView.moreButton.menu = makeLGToolBarMenu()
     }

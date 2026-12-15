@@ -54,6 +54,7 @@ final class PermissionLimitedView: UIView {
         }
         tipsLabel.snp.makeConstraints { maker in
             maker.left.equalTo(warningImageView.snp.right).offset(10)
+            maker.right.lessThanOrEqualTo(arrowImageView.snp.left).offset(-10)
             maker.centerY.equalToSuperview()
         }
         arrowImageView.snp.makeConstraints { maker in

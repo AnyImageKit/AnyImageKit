@@ -62,7 +62,7 @@ extension AssetPickerViewController {
         trackObserver?.track(event: .pickerDone, userInfo: [.page: AnyImagePage.pickerAsset])
     }
     
-    @objc func limitedButtonTapped(_ sender: UIButton) {
+    @objc func limitedButtonTapped() {
         if #available(iOS 14.0, *) {
             PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: self)
             trackObserver?.track(event: .pickerLimitedLibrary, userInfo: [:])
@@ -111,11 +111,22 @@ extension AssetPickerViewController: BrowserControllerDelegate {
         options.theme[icon: .livePhoto] = manager.options.theme[icon: .livePhoto]
         options.theme[icon: .livePhotoSlash] = manager.options.theme[icon: .livePhotoSlash]
         let controller = PhotoPreviewController(manager: manager, sourceType: sourceType, assetProvider: assetProvider, options: options, browserDelegate: self)
-        controller.view.tag = sourceType.rawValue
-        
         self.previewController = controller
         controller.delegate = self
-        present(controller, animated: true, completion: nil)
+
+        let presentedController: UIViewController
+        if controller.isLiquidGlassEnabled {
+            controller.trackObserver = trackObserver
+            let navigationController = AnyImageNavigationController(rootViewController: controller)
+            navigationController.modalPresentationStyle = .custom
+            navigationController.transitioningDelegate = controller.transition
+            navigationController.modalPresentationCapturesStatusBarAppearance = true
+            presentedController = navigationController
+        } else {
+            presentedController = controller
+        }
+        controller.view.tag = sourceType.rawValue
+        present(presentedController, animated: true, completion: nil)
     }
     
     func browser(_ browser: BrowserController, isLivePhotoEnabledFor identifier: String) -> Bool {

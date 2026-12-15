@@ -27,8 +27,8 @@ open class BrowserPreviewController: AnyImageViewController, BrowserChildControl
     private let contentSafeAreaLayoutGuide = UILayoutGuide()
     private var guideTopConstraint: NSLayoutConstraint!
     private var guideBottomConstraint: NSLayoutConstraint!
-    private var guideLeadingConstraint: NSLayoutConstraint!
-    private var guideTrailingConstraint: NSLayoutConstraint!
+    private var guideLeftConstraint: NSLayoutConstraint!
+    private var guideRightConstraint: NSLayoutConstraint!
     
     required public init(options: BrowserOptionsInfo) {
         self.options = options
@@ -141,14 +141,14 @@ extension BrowserPreviewController {
         
         guideTopConstraint = contentSafeAreaLayoutGuide.topAnchor.constraint(equalTo: view.topAnchor)
         guideBottomConstraint = contentSafeAreaLayoutGuide.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        guideLeadingConstraint = contentSafeAreaLayoutGuide.leadingAnchor.constraint(equalTo: view.leadingAnchor)
-        guideTrailingConstraint = contentSafeAreaLayoutGuide.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        guideLeftConstraint = contentSafeAreaLayoutGuide.leftAnchor.constraint(equalTo: view.leftAnchor)
+        guideRightConstraint = contentSafeAreaLayoutGuide.rightAnchor.constraint(equalTo: view.rightAnchor)
 
         NSLayoutConstraint.activate([
             guideTopConstraint,
             guideBottomConstraint,
-            guideLeadingConstraint,
-            guideTrailingConstraint
+            guideLeftConstraint,
+            guideRightConstraint
         ])
     }
     
@@ -156,8 +156,8 @@ extension BrowserPreviewController {
         let animation = {
             self.guideTopConstraint.constant = insets.top
             self.guideBottomConstraint.constant = -insets.bottom
-            self.guideLeadingConstraint.constant = insets.left
-            self.guideTrailingConstraint.constant = -insets.right
+            self.guideLeftConstraint.constant = insets.left
+            self.guideRightConstraint.constant = -insets.right
             self.view.layoutIfNeeded()
         }
         if isAnimated {

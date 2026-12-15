@@ -20,6 +20,98 @@ class PickerAPITests: XCTestCase {
         picker.trackDelegate = testImageKitDataTrackDelegate
     }
 
+    @MainActor
+    func testPickerPreviewFitsImagesInsideDuoViewport() {
+        let browser = PhotoPreviewController(
+            manager: PickerManager(),
+            sourceType: .album,
+            assetProvider: PickerArrayAssetProvider(assets: []),
+            options: .init(),
+            browserDelegate: TestBrowserControllerDelegate()
+        )
+        let host = UIView()
+        let guide = UILayoutGuide()
+        host.addLayoutGuide(guide)
+        let preview = SizedBrowserPhotoPreviewView(guide)
+        host.addSubview(preview)
+        preview.update(options: browser.options)
+
+        let imageSizes: [CGSize] = [
+            CGSize(width: 4032, height: 3024),
+            CGSize(width: 3024, height: 4032),
+            CGSize(width: 666, height: 5967),
+            CGSize(width: 5967, height: 666)
+        ]
+        let viewports: [(CGSize, [Bool])] = [
+            (CGSize(width: 951, height: 669), [false, false, false, true]),
+            (CGSize(width: 669, height: 951), [true, true, false, true])
+        ]
+
+        for (imageIndex, imageSize) in imageSizes.enumerated() {
+            preview.testImageSize = imageSize
+            for (viewport, fillsWidth) in viewports {
+                preview.frame.size = viewport
+                preview.layoutIfNeeded()
+
+                let frame = preview.imageView.frame
+                XCTAssertLessThanOrEqual(frame.width, viewport.width + 0.001)
+                XCTAssertLessThanOrEqual(frame.height, viewport.height + 0.001)
+                XCTAssertEqual(frame.width / frame.height, imageSize.width / imageSize.height, accuracy: 0.001)
+                XCTAssertEqual(frame.midX, viewport.width / 2, accuracy: 0.001)
+                XCTAssertEqual(frame.midY, viewport.height / 2, accuracy: 0.001)
+                if fillsWidth[imageIndex] {
+                    XCTAssertEqual(frame.width, viewport.width, accuracy: 0.001)
+                } else {
+                    XCTAssertEqual(frame.height, viewport.height, accuracy: 0.001)
+                }
+            }
+        }
+    }
+
+    private final class SizedBrowserPhotoPreviewView: BrowserPhotoPreviewView {
+        var testImageSize = CGSize.zero
+        override var imageSize: CGSize { testImageSize }
+    }
+
+    private final class TestBrowserControllerDelegate: BrowserControllerDelegate {}
+
+    @MainActor
+    func testDuoColumnCountFollowsPickerBounds() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4")
+
+        let manager = PickerManager()
+        manager.options.columnNumber = 4
+        let picker = AssetPickerViewController(manager: manager)
+        picker.loadViewIfNeeded()
+
+        // The unfolded Duo display measures 669 × 951 points at 3× scale.
+        picker.view.frame = CGRect(x: 0, y: 0, width: 669, height: 951)
+        picker.view.setNeedsLayout()
+        picker.view.layoutIfNeeded()
+        XCTAssertEqual(picker.section.columnCount, 5)
+
+        picker.view.frame.size = CGSize(width: 951, height: 669)
+        picker.view.setNeedsLayout()
+        picker.view.layoutIfNeeded()
+        XCTAssertEqual(picker.section.columnCount, 6)
+
+        picker.view.frame.size = CGSize(width: 669, height: 500)
+        picker.view.setNeedsLayout()
+        picker.view.layoutIfNeeded()
+        XCTAssertEqual(picker.section.columnCount, 5)
+
+        picker.view.frame.size.width = 500
+        picker.view.setNeedsLayout()
+        picker.view.layoutIfNeeded()
+        XCTAssertEqual(picker.section.columnCount, 4)
+
+        picker.view.frame.size = CGSize(width: 951, height: 669)
+        manager.options.autoCalculateColumnNumber = false
+        picker.view.setNeedsLayout()
+        picker.view.layoutIfNeeded()
+        XCTAssertEqual(picker.section.columnCount, 4)
+    }
+
     class TestImagePickerControllerDelegate: ImagePickerControllerDelegate {
         
         func imagePickerDidCancel(_ picker: ImagePickerController) {
@@ -225,7 +317,7 @@ class PickerAPITests: XCTestCase {
         XCTAssertEqual(toolBar.doneButton.configuration?.titleTextAttributesTransformer?(AttributeContainer()).font, .systemFont(ofSize: 18, weight: .bold))
     }
     
-    func testGlassButtonConfigurationIsSkippedInCompatibilityMode() {
+    func testGlassButtonConfigurationRespectsCompatibilityMode() {
         guard #available(iOS 26.0, *) else { return }
         
         BundleInfoDictionaryStub.compatibility = true
@@ -250,6 +342,15 @@ class PickerAPITests: XCTestCase {
         view.setAlbumTitle("Trip")
         view.collapseLimitedButtonTitle()
         
+#if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            XCTAssertFalse(options.designRequiresCompatibility)
+            XCTAssertEqual(view.albumButton.accessibilityIdentifier, "album-ran")
+            XCTAssertEqual(view.limitedButton.accessibilityIdentifier, "limited-ran")
+            return
+        }
+#endif
+        XCTAssertTrue(options.designRequiresCompatibility)
         XCTAssertNil(view.albumButton.accessibilityIdentifier)
         XCTAssertNil(view.limitedButton.accessibilityIdentifier)
         XCTAssertEqual(view.albumButton.title(for: .normal), "Trip")

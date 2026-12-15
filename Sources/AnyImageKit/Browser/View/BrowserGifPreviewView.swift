@@ -33,6 +33,7 @@ open class BrowserGifPreviewView: BrowserPreviewView {
     
     /// 取图片适屏size
     open override var fitSize: CGSize {
+        if options.fitsImageToViewport { return super.fitSize }
         guard let image = imageView.image else { return CGSize.zero }
         let screenSize = ScreenHelper.mainBounds.size
         if image.size.width > screenSize.width {
@@ -41,14 +42,6 @@ open class BrowserGifPreviewView: BrowserPreviewView {
             return CGSize(width: width, height: scale * width)
         }
         return image.size
-    }
-    
-    /// 取图片适屏frame
-    open override var fitFrame: CGRect {
-        let size = fitSize
-        let x = (scrollView.bounds.width - size.width) > 0 ? (scrollView.bounds.width - size.width) * 0.5 : 0
-        let y = (scrollView.bounds.height - size.height) > 0 ? (scrollView.bounds.height - size.height) * 0.5 : 0
-        return CGRect(x: x, y: y, width: size.width, height: size.height)
     }
     
     open override func config(_ model: BrowserResource) {

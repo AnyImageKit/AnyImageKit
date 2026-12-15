@@ -25,7 +25,8 @@ public struct PickerOptionsInfo {
     public var columnNumber: Int = 4
     
     /// Auto Calculate Column Number
-    /// In iOS column number is `columnNumber`, in iPadOS column number will calculated by device orientation or device size.
+    /// On iPhone Duo and iPad, the picker calculates the column count from the available grid width.
+    /// Other devices use `columnNumber`.
     /// - Default: true
     public var autoCalculateColumnNumber: Bool = true
     
@@ -81,13 +82,14 @@ public struct PickerOptionsInfo {
     /// Indicates whether to use the legacy UI design.
     /// Reads `UIDesignRequiresCompatibility` from the host app's Info.plist.
     /// When the value is `true`, the library will switch to the old-style UI instead of using the new Liquid Glass design (iOS 26+).
-    /// This key is only honored when building with Xcode 26 (iOS 26 SDK). Xcode 27+ always returns `false`.
+    /// On iOS 27 or later, builds made with Xcode 27 or later always return `false`.
     public var designRequiresCompatibility: Bool {
 #if compiler(>=6.4) // Xcode 27+
-        return false
-#else
-        return Bundle.main.object(forInfoDictionaryKey: "UIDesignRequiresCompatibility") as? Bool ?? false
+        if #available(iOS 27.0, *) {
+            return false
+        }
 #endif
+        return Bundle.main.object(forInfoDictionaryKey: "UIDesignRequiresCompatibility") as? Bool ?? false
     }
     
     /// Enable Debug Log

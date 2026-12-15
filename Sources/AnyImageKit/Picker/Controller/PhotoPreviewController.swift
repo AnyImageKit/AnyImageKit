@@ -99,11 +99,14 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
     }
     
     private var toolBarHiddenStateBeforePan = false
+    private var areBarsHidden = false
     
     init(manager: PickerManager, sourceType: SourceType, assetProvider: PickerAssetProvider, options: BrowserOptionsInfo, browserDelegate: BrowserControllerDelegate) {
         self.manager = manager
         self.sourceType = sourceType
         self.assetProvider = assetProvider
+        var options = options
+        options.fitsImageToViewport = true
         super.init(options: options, delegate: browserDelegate)
     }
     
@@ -111,24 +114,15 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
         fatalError("init(coder:) has not been implemented")
     }
     
-    private(set) lazy var lgView: PreviewLGView = {
-        let view = PreviewLGView(frame: .zero)
-        return view
-    }()
-    private(set) lazy var navigationBar: PickerPreviewNavigationBar = {
+    private(set) lazy var lgView = PreviewLGView(frame: .zero)
+
+    private lazy var navigationBar: PickerPreviewNavigationBar = {
         let view = PickerPreviewNavigationBar(frame: .zero)
-        view.useOriginalImage = manager.useOriginalImage
         view.backEvent.delegate(on: self) { (self, _) in
             self.backButtonTapped()
         }
         view.selectEvent.delegate(on: self) { (self, _) in
             self.selectButtonTapped()
-        }
-        view.editEvent.delegate(on: self) { (self, _) in
-            self.editButtonTapped()
-        }
-        view.useOriginalImageEvent.delegate(on: self) { (self, flag) in
-            self.updateOriginalImage(flag)
         }
         return view
     }()
@@ -164,12 +158,9 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
         setupViews()
         update(options: manager.options)
         if let asset = asset(at: currentIndex) {
+            syncSelection(for: asset, animated: false)
             syncPreviewToolBar(for: asset)
         }
-    }
-    
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
     }
     
     override func viewDidAppear(_ animated: Bool) {
@@ -204,7 +195,10 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
     }
     
     override func setStatusBar(hidden: Bool) {
-        if let controller = (presentingViewController as? AnyImageNavigationController)?.topViewController as? AssetPickerViewController {
+        if isLiquidGlassEnabled {
+            super.setStatusBar(hidden: hidden)
+            navigationController?.setNeedsStatusBarAppearanceUpdate()
+        } else if let controller = (presentingViewController as? AnyImageNavigationController)?.topViewController as? AssetPickerViewController {
             controller.setStatusBar(hidden: hidden)
         }
     }
@@ -214,7 +208,7 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
     override func browser(_ browser: BrowserController, didChangeIndex index: Int) {
         super.browser(browser, didChangeIndex: index)
         guard let asset = asset(at: index) else { return }
-        navigationBar.setNum(asset.selectedNum, isSelected: asset.isSelected, animated: false)
+        syncSelection(for: asset, animated: false)
         thumbnailPreviewView.reloadSelectionState()
         syncPreviewToolBar(for: asset)
         thumbnailPreviewView.setCurrentIndex(index, animated: false)
@@ -223,7 +217,7 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
     
     override func browserDidBeginPan(_ browser: BrowserController) {
         super.browserDidBeginPan(browser)
-        toolBarHiddenStateBeforePan = navigationBar.alpha == 0
+        toolBarHiddenStateBeforePan = areBarsHidden
     }
     
     override func browser(_ browser: BrowserController, didPanScale scale: CGFloat) {
@@ -243,13 +237,13 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
     }
     
     override func browserDidSingleTap(_ browser: BrowserController) {
-        setBar(hidden: navigationBar.alpha == 1, animated: false)
+        setBar(hidden: !areBarsHidden, animated: false)
         super.browserDidSingleTap(browser)
         updateSafeAreaLayoutGuide(isAnimated: true)
     }
     
     override func shouldHideToolBar(in browser: BrowserController) -> Bool {
-        return navigationBar.alpha == 0
+        return areBarsHidden
     }
 }
 
@@ -281,14 +275,20 @@ extension PhotoPreviewController {
     private func setupViews() {
         closeButton.isHidden = true
         pageLabel.isHidden = true
-        view.addSubview(navigationBar)
+        if isLiquidGlassEnabled {
+            lgSetupNavigation()
+        } else {
+            view.addSubview(navigationBar)
+        }
         view.addSubview(previewToolBarView)
         view.addSubview(thumbnailPreviewView)
         let color = UIColor.create(style: manager.options.theme.style, light: .white, dark: .black)
         transition.presentationController?.maskView.backgroundColor = color
         
         setupLayout()
-        setBar(hidden: true, animated: false, isNormal: false)
+        if !isLiquidGlassEnabled {
+            setBar(hidden: true, animated: false, isNormal: false)
+        }
         updateSafeAreaLayoutGuide()
         
         for subview in (pageManager.container?.view.subviews ?? []) {
@@ -301,10 +301,12 @@ extension PhotoPreviewController {
     
     /// 设置视图布局
     private func setupLayout() {
-        navigationBar.snp.makeConstraints { maker in
-            maker.top.equalToSuperview()
-            maker.left.right.equalToSuperview()
-            maker.bottom.equalTo(view.safeAreaLayoutGuide.snp.top).offset(44)
+        if !isLiquidGlassEnabled {
+            navigationBar.snp.makeConstraints { maker in
+                maker.top.equalToSuperview()
+                maker.left.right.equalToSuperview()
+                maker.bottom.equalTo(view.safeAreaLayoutGuide.snp.top).offset(44)
+            }
         }
         thumbnailPreviewView.snp.makeConstraints { make in
             make.left.right.equalToSuperview()
@@ -328,9 +330,13 @@ extension PhotoPreviewController {
     
     private func updateSafeAreaLayoutGuide(isAnimated: Bool = false) {
         updateContentSafeAreaLayoutGuide(isAnimated: isAnimated) { make in
-            make.top.equalTo(navigationBar.snp.bottom)
+            if isLiquidGlassEnabled {
+                make.top.equalTo(view.safeAreaLayoutGuide.snp.top)
+            } else {
+                make.top.equalTo(navigationBar.snp.bottom)
+            }
             make.left.right.equalToSuperview()
-            if self.navigationBar.alpha == 0 {
+            if areBarsHidden {
                 make.bottom.equalToSuperview()
             } else {
                 make.bottom.equalTo(self.thumbnailPreviewView.snp.top)
@@ -340,22 +346,28 @@ extension PhotoPreviewController {
     
     /// 显示/隐藏工具栏
     private func setBar(hidden: Bool, animated: Bool = true, isNormal: Bool = true) {
-        if navigationBar.alpha == 0 && hidden { return }
-        if navigationBar.alpha == 1 && !hidden { return }
+        guard areBarsHidden != hidden else { return }
+        areBarsHidden = hidden
         if isNormal {
             setStatusBar(hidden: hidden)
             let color = UIColor.create(style: manager.options.theme.style, light: .white, dark: .black)
             transition.presentationController?.maskView.backgroundColor = hidden ? UIColor.black : color
         }
 
+        if isLiquidGlassEnabled {
+            navigationController?.setNavigationBarHidden(hidden, animated: animated)
+        }
+
         UIView.animate(withDuration: animated ? 0.25 : 0) {
-            self.navigationBar.alpha = hidden ? 0 : 1
+            if !self.isLiquidGlassEnabled {
+                self.navigationBar.alpha = hidden ? 0 : 1
+            }
             self.previewToolBarView.alpha = hidden ? 0 : 1
             self.thumbnailPreviewView.alpha = hidden ? 0 : 1
         }
     }
     
-    private var isLiquidGlassEnabled: Bool {
+    var isLiquidGlassEnabled: Bool {
         if #available(iOS 26.0, *), !manager.options.designRequiresCompatibility {
             return true
         }
@@ -366,6 +378,14 @@ extension PhotoPreviewController {
         isLiquidGlassEnabled ? lgToolBar : toolBar
     }
     
+    private func syncSelection(for asset: Asset, animated: Bool) {
+        if isLiquidGlassEnabled {
+            lgSyncSelection(number: asset.selectedNum, isSelected: asset.isSelected, animated: animated)
+        } else {
+            navigationBar.setNum(asset.selectedNum, isSelected: asset.isSelected, animated: animated)
+        }
+    }
+
     private func syncPreviewToolBar(for asset: Asset) {
         let showOriginal = manager.options.allowUseOriginalImage && asset.phAsset.mediaType == .image
         toolBar.originalButton.isHidden = !showOriginal
@@ -416,7 +436,7 @@ extension PhotoPreviewController {
             delegate?.previewController(self, didDeselected: currentIndex)
         }
         
-        navigationBar.setNum(asset.selectedNum, isSelected: asset.isSelected, animated: true)
+        syncSelection(for: asset, animated: true)
         thumbnailPreviewView.reloadSelectionState()
         syncPreviewToolBar(for: asset)
         trackObserver?.track(event: .pickerSelect, userInfo: [.isOn: asset.isSelected, .page: AnyImagePage.pickerPreview])

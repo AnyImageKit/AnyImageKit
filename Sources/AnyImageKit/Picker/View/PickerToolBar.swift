@@ -75,7 +75,8 @@ final class PickerToolBar: UIView {
                 maker.edges.equalToSuperview()
             }
             permissionLimitedView.snp.makeConstraints { maker in
-                maker.top.left.right.equalToSuperview()
+                maker.top.equalToSuperview()
+                maker.left.right.equalTo(safeAreaLayoutGuide)
                 maker.height.equalTo(limitedViewHeight)
             }
         case .preview:

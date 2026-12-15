@@ -231,7 +231,7 @@ extension PickerUITests {
         }
         openOptionController(exit)
         let bar = app.navigationBars["Picker"]
-        bar.buttons["Open picker"].tapIfElementExists()
+        bar.buttons["Open Picker"].tapIfElementExists()
     }
     
     /// 进入预览控制器

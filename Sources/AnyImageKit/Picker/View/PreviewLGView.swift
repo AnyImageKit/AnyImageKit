@@ -10,20 +10,29 @@
 import UIKit
 
 final class PreviewLGView: UIView {
-    
-//    var backButton = UIBarButtonItem()
+
+    private let buttonDiameter: CGFloat = 48
+
     private(set) lazy var backButton: UIButton = {
-        guard #available(iOS 26.0, *) else {
-            return UIButton()
+        let button = UIButton(type: .system)
+        if #available(iOS 26.0, *) {
+            var configuration = UIButton.Configuration.glass()
+            configuration.cornerStyle = .capsule
+            button.configuration = configuration
         }
-        let view = UIButton(type: .system)
-        var config = UIButton.Configuration.clearGlass()
-        config.image = UIImage(systemName: "chevron.backward")
-//        config.preferredSymbolConfigurationForImage = .init(pointSize: 12, weight: .medium)
-        view.configuration = config
-//        view.showsMenuAsPrimaryAction = true
-        return view
+        button.snp.makeConstraints { $0.size.equalTo(buttonDiameter) }
+        return button
     }()
-    var selecteButton = UIBarButtonItem()
-    
+
+    private(set) lazy var selectButton: NumberCircleLGButton = {
+        let button = NumberCircleLGButton(type: .system)
+        if #available(iOS 26.0, *) {
+            var configuration = UIButton.Configuration.glass()
+            configuration.cornerStyle = .capsule
+            configuration.preferredSymbolConfigurationForImage = .init(pointSize: 18, weight: .medium)
+            button.configuration = configuration
+        }
+        button.snp.makeConstraints { $0.size.equalTo(buttonDiameter) }
+        return button
+    }()
 }

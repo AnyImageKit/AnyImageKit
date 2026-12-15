@@ -75,8 +75,10 @@ open class ImagePickerController: AnyImageNavigationController {
     }
     
     open override func dismiss(animated flag: Bool, completion: (() -> Void)?) {
-        if let previewController = presentedViewController as? PhotoPreviewController {
-            previewController.transitioningDelegate = nil
+        let presented = presentedViewController
+        if presented is PhotoPreviewController ||
+            (presented as? AnyImageNavigationController)?.topViewController is PhotoPreviewController {
+            presented?.transitioningDelegate = nil
             presentingViewController?.dismiss(animated: flag, completion: completion)
         } else {
             super.dismiss(animated: flag, completion: completion)

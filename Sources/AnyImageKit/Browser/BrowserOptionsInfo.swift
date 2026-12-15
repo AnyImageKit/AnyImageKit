@@ -21,6 +21,7 @@ public struct BrowserOptionsInfo {
 
     var lazyResourceCount: Int?
     var lazyResourceProvider: ((Int) -> BrowserResource)?
+    var fitsImageToViewport = false
 
     var resourceCount: Int {
         lazyResourceCount ?? resources.count

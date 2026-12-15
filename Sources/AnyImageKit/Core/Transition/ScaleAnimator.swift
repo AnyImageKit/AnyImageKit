@@ -16,92 +16,83 @@ enum AnimatedTransitionDirection {
 /// 缩放动画
 class ScaleAnimator: NSObject, UIViewControllerAnimatedTransitioning {
     
-    var direction: AnimatedTransitionDirection = .presentation
+    private let direction: AnimatedTransitionDirection
+    private let fromView: (() -> UIView?)?
+    private let toView: (() -> UIView?)?
 
-    /// 动画开始位置的视图
-    var startView: UIView?
-    /// 动画结束位置的视图
-    var endView: UIView?
-    /// 用于转场时的缩放视图
-    var scaleView: UIView?
-    
-    /// 初始化
-    init(startView: UIView?, endView: UIView?, scaleView: UIView?) {
-        self.startView = startView
-        self.endView = endView
-        self.scaleView = scaleView
+    init(direction: AnimatedTransitionDirection, fromView: (() -> UIView?)?, toView: (() -> UIView?)?) {
+        self.direction = direction
+        self.fromView = fromView
+        self.toView = toView
     }
-    
-    /// 初始化，无参
-    override convenience init() {
-        self.init(startView: nil, endView: nil, scaleView: nil)
-    }
-    
+
     // MARK: - UIViewControllerAnimatedTransitioning
     
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
         return 0.25
     }
     
-    var keyWindowBounds: CGRect {
-        let keyWindow = UIApplication.shared.connectedScenes
-            .filter { $0.activationState == .foregroundActive }
-            .map { $0 as? UIWindowScene }
-            .compactMap { $0 }
-            .first?.windows
-            .filter { $0.isKeyWindow }.first
-        return keyWindow?.bounds ?? .zero
-    }
-    
     func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
-        // 判断是presentation动画还是dismissal动画
-        guard let fromVC = transitionContext.viewController(forKey: .from),
-              let toVC = transitionContext.viewController(forKey: .to) else {
-            transitionContext.completeTransition(false)
-            return
-        }
-        let presentation = (toVC.presentingViewController == fromVC)
-        
-        // dismissal转场，需要把presentedView隐藏，只显示scaleView
-        if !presentation, let presentedView = transitionContext.view(forKey: .from) {
-            presentedView.alpha = 0.01
-        }
-        
-        // 转场容器
         let containerView = transitionContext.containerView
-        
-        guard let startView = self.startView, let scaleView = self.scaleView else {
-            transitionContext.completeTransition(false)
+        let isPresenting = direction == .presentation
+        let presentedView = transitionContext.view(forKey: isPresenting ? .to : .from)
+
+        if isPresenting,
+           let presentedView,
+           let controller = transitionContext.viewController(forKey: .to) {
+            // Lay out the preview in its final container before resolving the image frame.
+            presentedView.frame = transitionContext.finalFrame(for: controller)
+            containerView.addSubview(presentedView)
+            presentedView.layoutIfNeeded()
+        }
+
+        guard let fromView = fromView?(),
+              let toView = toView?(),
+              !toView.bounds.isEmpty else {
+            FadeAnimator(direction: direction).animateTransition(using: transitionContext)
             return
         }
+
+        let startView = isPresenting ? fromView : toView
+        let endView = isPresenting ? toView : fromView
         let startFrame = startView.convert(startView.bounds, to: containerView)
-        var endFrame = startFrame
-        var endAlpha: CGFloat = 0.0
-        
-        if let endView = self.endView {
-            // 当前正在显示视图的前一个页面关联视图已经存在，此时分两种情况
-            // 视图显示在屏幕内，作scale动画；否则作fade动画
-            let relativeFrame = endView.convert(endView.bounds, to: nil)
-            if keyWindowBounds.intersects(relativeFrame) {
-                // 在屏幕内，求endFrame，让其缩放
-                endAlpha = 1.0
-                endFrame = endView.convert(endView.bounds, to: containerView)
-            }
-        }
-        
+        let targetFrame = endView.convert(endView.bounds, to: containerView)
+        let targetIsVisible = containerView.bounds.intersects(targetFrame)
+        let scaleView = makeScaleView(from: toView)
+
+        let previousAlpha = presentedView?.alpha ?? 1
+        presentedView?.alpha = 0.01
         scaleView.frame = startFrame
         containerView.addSubview(scaleView)
-        
+
         UIView.animate(withDuration: transitionDuration(using: transitionContext), animations: {
-            scaleView.alpha = endAlpha
-            scaleView.frame = endFrame
+            scaleView.alpha = targetIsVisible ? 1 : 0
+            scaleView.frame = targetIsVisible ? targetFrame : startFrame
         }) { _ in
-            // presentation转场，需要把目标视图添加到视图栈
-            if presentation, let presentedView = transitionContext.view(forKey: .to) {
-                containerView.addSubview(presentedView)
+            let completed = !transitionContext.transitionWasCancelled
+            presentedView?.alpha = previousAlpha
+            if isPresenting && !completed {
+                presentedView?.removeFromSuperview()
             }
             scaleView.removeFromSuperview()
-            transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
+            transitionContext.completeTransition(completed)
         }
+    }
+
+    private func makeScaleView(from view: UIView) -> UIImageView {
+        let image: UIImage?
+        if let imageView = view as? UIImageView {
+            image = imageView.image
+        } else {
+            let renderer = UIGraphicsImageRenderer(size: view.bounds.size)
+            image = renderer.image { _ in
+                view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+            }
+        }
+
+        let imageView = UIImageView(image: image)
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        return imageView
     }
 }

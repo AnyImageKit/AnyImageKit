@@ -100,11 +100,7 @@ open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
     /// 双击放大图片时的目标比例
     open var imageZoomScaleForDoubleTap: CGFloat = 2.0
     
-    /// 记录pan手势开始时imageView的位置
-    private var beganFrame = CGRect.zero
-    
-    /// 记录pan手势开始时，手势位置
-    private var beganTouch = CGPoint.zero
+    private var panStart: (center: CGPoint, transform: CGAffineTransform, touch: CGPoint)?
     
     private var isFirstLayout: Bool = true
     public var needLayout: Bool = false
@@ -151,11 +147,20 @@ open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
     open func viewWillDisappear() { }
     
     open func viewDidDisappear() {
+        if let panStart {
+            imageView.transform = panStart.transform
+            imageView.center = panStart.center
+            self.panStart = nil
+        }
         scrollView.setZoomScale(scrollView.minimumZoomScale, animated: false)
     }
     
     /// Updates the view with new browser options.
     open func update(options: BrowserOptionsInfo) {
+        if self.options.fitsImageToViewport != options.fitsImageToViewport {
+            needLayout = true
+            setNeedsLayout()
+        }
         self.options = options
         updateChildrenConfigurable(options: options)
         loadingView.color = options.theme[color: .loadingIndicator]
@@ -221,12 +226,20 @@ open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
     /// Re-layouts the view and its subviews.
     open func layout() {
         scrollView.frame = bounds
-        imageView.frame = fitFrame
+        let frame = fitFrame
         let minZoomScale = getDefaultScale()
-        let maxZoomScale = getMaxZoomScale(with: minZoomScale)
+        let maxZoomScale = getMaxZoomScale(with: minZoomScale, fittedWidth: frame.width)
+        if !options.fitsImageToViewport {
+            imageView.frame = frame
+        }
         scrollView.minimumZoomScale = minZoomScale
         scrollView.maximumZoomScale = maxZoomScale
         scrollView.setZoomScale(minZoomScale, animated: false)
+        if options.fitsImageToViewport {
+            imageView.frame = frame
+            scrollView.contentSize = frame.size
+            scrollView.contentOffset = .zero
+        }
     }
     
     /// Hides or shows the toolbar and other UI elements.
@@ -261,6 +274,11 @@ open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
     /// 取图片适屏size
     open var fitSize: CGSize {
         let imageSize = self.imageSize
+        if options.fitsImageToViewport {
+            guard imageSize.width > 0, imageSize.height > 0, !bounds.isEmpty else { return .zero }
+            let scale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
+            return CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        }
         if imageSize == .zero { return .zero }
         let width = scrollView.bounds.width > 0 ? scrollView.bounds.width : ScreenHelper.mainBounds.width
         let scale = imageSize.height / imageSize.width
@@ -317,10 +335,12 @@ extension BrowserPreviewView {
         return 1.0
     }
     
-    private func getMaxZoomScale(with minZoomScale: CGFloat) -> CGFloat {
+    private func getMaxZoomScale(with minZoomScale: CGFloat, fittedWidth: CGFloat) -> CGFloat {
         let imageSize = self.imageSize
         if imageSize == .zero { return 1.0 }
-        var maxZoomScale = (imageSize.width / ScreenHelper.mainBounds.width) * 2
+        let referenceWidth = options.fitsImageToViewport ? fittedWidth : ScreenHelper.mainBounds.width
+        guard referenceWidth > 0 else { return 1.0 }
+        var maxZoomScale = (imageSize.width / referenceWidth) * 2
         maxZoomScale = maxZoomScale / (1.0 / minZoomScale)
         return maxZoomScale < 1.0 ? 1.0 : maxZoomScale
     }
@@ -396,62 +416,51 @@ extension BrowserPreviewView {
     
     /// 响应拖动
     @objc private func onPan(_ pan: UIPanGestureRecognizer) {
-        guard imageView.image != nil else {
-            return
-        }
         switch pan.state {
         case .began:
-            beganFrame = imageView.frame
-            beganTouch = pan.location(in: scrollView)
+            guard imageView.image != nil, !imageView.bounds.isEmpty, bounds.height > 0 else { return }
+            panStart = (imageView.center, imageView.transform, pan.location(in: scrollView))
             delegate?.previewDidBeginPan(self)
         case .changed:
-            let result = panResult(pan)
-            imageView.frame = result.0
-            // 通知代理，发生了缩放。代理可依scale值改变背景蒙板alpha值
-            delegate?.preview(self, didPanScale: result.1)
-        case .ended, .cancelled:
-            imageView.frame = panResult(pan).0
+            updatePan(pan)
+        case .ended:
+            guard panStart != nil else { return }
+            updatePan(pan)
             if pan.velocity(in: self).y > 0 {
-                // dismiss
                 delegate?.preview(self, didEndPanWithExit: true)
             } else {
-                // 取消dismiss
                 endPan()
             }
-        default:
+        case .cancelled, .failed:
             endPan()
+        default:
+            break
         }
     }
     
-    private func panResult(_ pan: UIPanGestureRecognizer) -> (CGRect, CGFloat) {
-        // 拖动偏移量
-        let translation = pan.translation(in: scrollView)
+    private func updatePan(_ pan: UIPanGestureRecognizer) {
+        guard let panStart, bounds.height > 0 else { return }
+        let translation = pan.translation(in: self)
         let currentTouch = pan.location(in: scrollView)
-        
-        // 由下拉的偏移值决定缩放比例，越往下偏移，缩得越小。scale值区间[0.3, 1.0]
         let scale = min(1.0, max(0.3, 1 - translation.y / bounds.height))
-        
-        let width = beganFrame.size.width * scale
-        let height = beganFrame.size.height * scale
-        
-        // 计算x和y。保持手指在图片上的相对位置不变。
-        // 即如果手势开始时，手指在图片X轴三分之一处，那么在移动图片时，保持手指始终位于图片X轴的三分之一处
-        let xRate = (beganTouch.x - beganFrame.origin.x) / beganFrame.size.width
-        let currentTouchDeltaX = xRate * width
-        let x = currentTouch.x - currentTouchDeltaX
-        
-        let yRate = (beganTouch.y - beganFrame.origin.y) / beganFrame.size.height
-        let currentTouchDeltaY = yRate * height
-        let y = currentTouch.y - currentTouchDeltaY
-        
-        return (CGRect(x: x.isNaN ? 0 : x, y: y.isNaN ? 0 : y, width: width, height: height), scale)
+
+        // 缩放整层内容，并让手指下的图片位置随拖动保持对齐。
+        imageView.transform = panStart.transform.scaledBy(x: scale, y: scale)
+        imageView.center = CGPoint(
+            x: currentTouch.x + (panStart.center.x - panStart.touch.x) * scale,
+            y: currentTouch.y + (panStart.center.y - panStart.touch.y) * scale
+        )
+        delegate?.preview(self, didPanScale: scale)
     }
     
     private func endPan() {
+        guard let panStart else { return }
+        self.panStart = nil
         delegate?.preview(self, didPanScale: 1.0)
         delegate?.preview(self, didEndPanWithExit: false)
-        UIView.animate(withDuration: 0.25) {
-            self.imageView.frame = self.beganFrame
+        UIView.animate(withDuration: 0.25, delay: 0, options: .beginFromCurrentState) {
+            self.imageView.transform = panStart.transform
+            self.imageView.center = panStart.center
         }
     }
     
