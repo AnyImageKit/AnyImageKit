@@ -37,8 +37,11 @@ final class EditorCropToolView: UIView {
     }
     var currentOption: EditorCropOption? = nil {
         didSet {
-            let idx = currentOptionIdx
             collectionView.reloadData()
+            guard let idx = options.cropOptions.firstIndex(where: { $0 == currentOption }) else {
+                collectionView.selectItem(at: nil, animated: false, scrollPosition: [])
+                return
+            }
             collectionView.selectItem(at: IndexPath(row: idx, section: 0), animated: true, scrollPosition: .left)
         }
     }

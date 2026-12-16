@@ -39,7 +39,6 @@ final class MosaicContentView: DryDrawingView {
         layer.scale = { [weak self] in
             return self?.scale ?? 1.0
         }
-        layer.contentsScale = UIScreen.main.scale
         layer.drawsAsynchronously = true
         return layer
     }()
@@ -74,6 +73,7 @@ final class MosaicContentView: DryDrawingView {
     override func layoutSublayers(of layer: CALayer) {
         super.layoutSublayers(of: layer)
         maskLayer.frame = bounds
+        maskLayer.contentsScale = traitCollection.displayScale
     }
     
     override func layoutSubviews() {

@@ -22,8 +22,6 @@ final class PhotoEditorCropContext {
     var cropRealRect: CGRect = .zero
     /// 裁剪尺寸
     var cropOption: EditorCropOption = .free
-    /// 上次裁剪开始时ScrollView的Bounds
-    var lastScrollViewBounds: CGRect = .zero
     /// 上次裁剪开始时图片的Bounds
     var lastImageViewBounds: CGRect = .zero
     /// 裁剪后的contentSize

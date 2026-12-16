@@ -21,22 +21,21 @@ struct BlurredMask {
     }
 }
 
-// MARK: - GraphicsDrawing
-extension BlurredMask: GraphicsDrawing {
+extension BlurredMask {
     
-    func draw(in context: CGContext, size: CGSize) {
-        guard !paths.isEmpty else { return }
+    func draw(in context: CGContext, size: CGSize) -> Bool {
+        guard !paths.isEmpty else { return true }
         guard
+            let ciImage = CIImage(image: blurImage), !ciImage.extent.isEmpty, !ciImage.extent.isInfinite,
             let cgLayer = CGLayer(context, size: size, auxiliaryInfo: nil),
             let layerContext = cgLayer.context else {
-            assert(false, "Failed to create CGLayer")
-            return
+            return false
         }
         
         UIGraphicsPushContext(layerContext)
         let ciContext = CIContext(cgContext: layerContext, options: [:])
-        let ciImage = CIImage(image: blurImage)!
-        let blurScale = calculateBlurImageScale(canvasSize: size, imageSize: ciImage.extent.size)
+        // Match the centered scaleAspectFill used by MosaicContentView.
+        let blurScale = max(size.width / ciImage.extent.width, size.height / ciImage.extent.height)
         let offsetX = (ciImage.extent.size.width * blurScale - size.width) / 2
         let offsetY = (ciImage.extent.size.height * blurScale - size.height) / 2
         
@@ -51,21 +50,13 @@ extension BlurredMask: GraphicsDrawing {
         layerContext.setBlendMode(.sourceIn)
         layerContext.translateBy(x: -offsetX, y: size.height + offsetY)
         layerContext.scaleBy(x: blurScale, y: -blurScale)
-        ciContext.draw(ciImage, in: ciImage.extent, from: ciImage.extent)
+        ciContext.draw(ciImage, in: CGRect(origin: .zero, size: ciImage.extent.size), from: ciImage.extent)
         layerContext.restoreGState()
         UIGraphicsPopContext()
         
         UIGraphicsPushContext(context)
         context.draw(cgLayer, at: .zero)
         UIGraphicsPopContext()
-    }
-    
-    private func calculateBlurImageScale(canvasSize: CGSize, imageSize: CGSize) -> CGFloat {
-        if canvasSize.width < imageSize.width && canvasSize.height < imageSize.height { return 1.0 }
-        if canvasSize.width < canvasSize.height {
-            return canvasSize.height / imageSize.height
-        } else {
-            return canvasSize.width / imageSize.width
-        }
+        return true
     }
 }

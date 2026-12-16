@@ -112,8 +112,8 @@ final class EditorToolView: UIView {
             maker.bottom.left.right.equalToSuperview()
         }
         editOptionsView.snp.makeConstraints { maker in
-            maker.left.equalToSuperview()
-            maker.right.equalTo(doneButton.snp.left).offset(-20).priority(.low)
+            maker.leading.equalTo(safeAreaLayoutGuide)
+            maker.trailing.equalTo(doneButton.snp.leading).offset(-20).priority(.low)
             if #available(iOS 11.0, *) {
                 maker.bottom.equalTo(safeAreaLayoutGuide).offset(-14)
             } else {
@@ -122,7 +122,7 @@ final class EditorToolView: UIView {
             maker.height.equalTo(50)
         }
         brushToolView.snp.makeConstraints { maker in
-            maker.left.right.equalToSuperview()
+            maker.leading.trailing.equalTo(safeAreaLayoutGuide)
             maker.bottom.equalTo(editOptionsView.snp.top).offset(-10)
             maker.height.equalTo(40)
         }
@@ -130,13 +130,13 @@ final class EditorToolView: UIView {
             maker.edges.equalTo(brushToolView)
         }
         cropToolView.snp.makeConstraints { maker in
-            maker.left.right.equalToSuperview()
+            maker.leading.trailing.equalTo(safeAreaLayoutGuide)
             maker.bottom.equalTo(editOptionsView).offset(15)
             maker.height.equalTo(40+10+60)
         }
         doneButton.snp.makeConstraints { maker in
             maker.centerY.equalTo(editOptionsView)
-            maker.right.equalToSuperview().offset(-20)
+            maker.trailing.equalTo(safeAreaLayoutGuide).offset(-20)
         }
         
         options.theme.buttonConfiguration[.done]?.configuration(doneButton)

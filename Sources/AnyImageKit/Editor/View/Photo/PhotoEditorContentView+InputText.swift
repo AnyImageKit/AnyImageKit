@@ -32,8 +32,10 @@ extension PhotoEditorContentView {
     
     /// 裁剪结束时更新UI
     func updateTextFrameWhenCropEnd() {
+        guard cropContext.lastImageViewBounds.width > 0 else { return }
         let scale = imageView.bounds.width / cropContext.lastImageViewBounds.width
         resetTextView(with: scale)
+        restoreHiddenTextView()
     }
     
     /// 更新UI
@@ -56,6 +58,7 @@ extension PhotoEditorContentView {
             textView.data.frame = frame
             
             let newTextView = addText(data: textView.data, add: false)
+            newTextView.isHidden = textView.isHidden
             newTextView.data.point = CGPoint(x: originPoint.x * scale, y: originPoint.y * scale)
             newTextView.data.scale = originScale
             newTextView.data.rotation = originRotation
@@ -75,29 +78,11 @@ extension PhotoEditorContentView {
     func calculateFinalFrame(with scale: CGFloat) {
         for textView in textImageViews {
             let data = textView.data
-            let originPoint = data.point
-            let originScale = data.scale
-            let originRotation = data.rotation
-            let originFrame = data.frame
-            data.point = .zero
-            data.scale = 1.0
-            data.rotation = 0.0
-            textView.transform = textView.calculateTransform()
-            var frame = textView.frame
-            frame.origin.x *= scale
-            frame.origin.y *= scale
-            frame.size.width *= scale
-            frame.size.height *= scale
-            data.frame = frame
-            
-            let newTextView = TextImageView(data: data)
-            data.point = originPoint.multipliedBy(scale)
-            data.scale = originScale
-            data.frame = originFrame
-            newTextView.transform = textView.calculateTransform()
-            data.finalFrame = newTextView.frame
-            data.point = originPoint
-            data.rotation = originRotation
+            // TextMask applies rotation around this center when rendering.
+            let size = data.frame.size.multipliedBy(data.scale * scale)
+            data.finalFrame = CGRect(x: (data.frame.midX + data.point.x) * scale - size.width / 2,
+                                     y: (data.frame.midY + data.point.y) * scale - size.height / 2,
+                                     width: size.width, height: size.height)
         }
     }
     
@@ -175,34 +160,20 @@ extension PhotoEditorContentView {
                 x = (imageView.bounds.width - size.width) / 2
                 y = (imageView.bounds.height - size.height) / 2
             } else {
-                let width = UIScreen.main.bounds.width * imageView.bounds.width / imageView.frame.width
+                let width = bounds.width * imageView.bounds.width / imageView.frame.width
                 x = abs(scrollView.contentOffset.x) / scale
                 x = x + (width - size.width) / 2
                 
-                var height = UIScreen.main.bounds.height * imageView.bounds.height / imageView.frame.height
-                let screenHeight = UIScreen.main.bounds.height / scale
+                var height = bounds.height * imageView.bounds.height / imageView.frame.height
+                let screenHeight = bounds.height / scale
                 height = height > screenHeight ? screenHeight : height
                 y = scrollView.contentOffset.y / scale
                 y = y + (height - size.height) / 2
             }
         } else {
-            let reversedCropRect = cropContext.cropRect.size.reversed(!cropContext.rotateState.isPortrait)
-            let imageFrameSize = imageView.frame.size
-            let contentSize = scrollView.contentSize
-            let imageSize = CGSize(width: contentSize.width * imageFrameSize.width / reversedCropRect.width,
-                                   height: contentSize.height * imageFrameSize.height / reversedCropRect.height)
-
-            let contentOffset = cropContext.lastCropData.contentOffset
-            let offsetX = contentOffset.x * imageSize.width / imageFrameSize.width
-            let offsetY = contentOffset.y * imageSize.height / imageFrameSize.height
-            
-            let width = cropContext.cropRealRect.width * imageView.bounds.width / imageView.frame.width
-            x = offsetX / scale
-            x = x + (width - size.width) / 2
-            
-            let height = cropContext.cropRealRect.height * imageView.bounds.height / imageView.frame.height
-            y = offsetY / scale
-            y = y + (height - size.height) / 2
+            let crop = cropContext.lastCropData.resolvedSourceRect
+            x = crop.midX * imageView.bounds.width - size.width / 2
+            y = crop.midY * imageView.bounds.height - size.height / 2
         }
         data.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
     }

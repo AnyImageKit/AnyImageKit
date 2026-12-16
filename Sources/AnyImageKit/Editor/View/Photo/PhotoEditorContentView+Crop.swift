@@ -27,14 +27,20 @@ extension PhotoEditorContentView {
     /// 开始裁剪
     func cropStart(with option: EditorCropOption? = nil) {
         isCrop = true
-        lastScrollViewBounds = scrollView.bounds
         lastImageViewBounds = imageView.bounds
-        cropLayerEnter.frame = cropLayerLeave.frame
+        let restoring = cropOrRotate
+        if cropOrRotate {
+            cropLayerEnter.frame = cropLayerLeave.frame
+            cropLayerEnter.path = cropLayerLeave.path
+            imageView.addSubview(cropLayerEnter)
+            cropLayerEnter.layoutIfNeeded()
+            cropLayerLeave.removeFromSuperview()
+        }
         UIView.animate(withDuration: 0.25, animations: {
-            if !self.cropOrRotate {
+            if !restoring {
                 self.layoutStartCrop()
             } else {
-                self.layoutStartCropped()
+                self.layoutStartCropped(with: option)
             }
             self.updateSubviewFrame()
         }, completion: { _ in
@@ -42,7 +48,7 @@ extension PhotoEditorContentView {
             self.cropLayerEnter.removeFromSuperview()
             self.cropLayerLeave.removeFromSuperview()
             self.setCropHidden(false, animated: true)
-            if let cropOption = option {
+            if !restoring, let cropOption = option {
                 self.setCrop(cropOption)
             }
         })
@@ -50,44 +56,27 @@ extension PhotoEditorContentView {
     
     /// 取消裁剪
     func cropCancel(completion: ((Bool) -> Void)? = nil) {
-        isCrop = false
-        setCropHidden(true, animated: false)
-        // 基础设置
-        if cropOrRotate {
-            scrollView.zoomScale = lastCropData.zoomScale
-            scrollView.contentSize = lastCropData.contentSize
-            imageView.frame = lastCropData.imageViewFrame
-            scrollView.contentOffset = lastCropData.contentOffset
-            setCropRect(lastCropData.rect, animated: true)
-        }
-        UIView.animate(withDuration: 0.25, animations: {
-            // 旋转设置
-            if self.rotateState != self.lastCropData.rotateState {
-                self.rotateState = self.lastCropData.rotateState
-                self.scrollView.transform = CGAffineTransform(rotationAngle: self.rotateState.angle)
-                self.scrollView.bounds = self.lastScrollViewBounds
-            }
-            
-            if self.cropOrRotate {
-                self.layoutEndCrop()
-            } else {
-                self.layout()
-            }
-            self.updateSubviewFrame()
-        }, completion: completion)
+        exitCrop(restoring: lastCropData, completion: completion)
     }
-    
+
     /// 裁剪完成
     func cropDone(completion: ((Bool) -> Void)? = nil) {
+        let data = currentCropData()
+        context.action(.cropFinish(data))
+        exitCrop(restoring: data, completion: completion)
+    }
+
+    private func exitCrop(restoring data: CropData, completion: ((Bool) -> Void)?) {
+        // The preview can change the image transform. Capture the opening in
+        // the current image coordinates before rebuilding the viewport.
+        let opening = imageView.convert(cropRect, from: self)
         isCrop = false
-        didCrop = cropRect.size.roundTo(places: 1) != (scrollView.contentSize.reversed(!rotateState.isPortrait).roundTo(places: 1))
         setCropHidden(true, animated: false)
-        layoutEndCrop()
         UIView.animate(withDuration: 0.25, animations: {
-            self.updateSubviewFrame()
+            self.restoreCrop(data, from: opening)
         }, completion: completion)
     }
-    
+
     /// 重置裁剪
     func cropReset() {
         UIView.animate(withDuration: 0.5, animations: {
@@ -100,6 +89,9 @@ extension PhotoEditorContentView {
     func rotate() {
         setMirrorCropRect(cropRect)
         rotateState = RotateState.nextState(of: rotateState, direction: options.rotationDirection)
+        if case let .custom(w, h) = cropOption {
+            cropOption = .custom(w: h, h: w)
+        }
         layoutRotation()
     }
 }
@@ -144,9 +136,8 @@ extension PhotoEditorContentView {
     
     /// 布局开始裁剪 - 未裁剪过
     private func layoutStartCrop(animated: Bool = false, setCrop: Bool = true) {
-        let top = cropY
-        let bottom = cropBottomOffset
-        scrollView.frame = CGRect(x: cropX, y: top, width: bounds.width-cropX*2, height: bounds.height-top-bottom)
+        scrollView.center = CGPoint(x: cropScrollViewFrame.midX, y: cropScrollViewFrame.midY)
+        scrollView.bounds.size = cropMaxSize.reversed(!rotateState.isPortrait)
         scrollView.minimumZoomScale = 1.0
         scrollView.maximumZoomScale = maximumZoomScale
         scrollView.zoomScale = 1.0
@@ -170,92 +161,130 @@ extension PhotoEditorContentView {
         }
         
         setupContentInset()
+        scrollView.contentOffset = .zero
     }
     
     /// 布局开始裁剪 - 已裁剪过
-    private func layoutStartCropped() {
-        let oldImageViewFrame = imageView.frame
-        let top = cropY
-        let bottom = cropBottomOffset
-        scrollView.frame = CGRect(x: cropX, y: top, width: bounds.width-cropX*2, height: bounds.height-top-bottom)
-  
-        // 加载上次裁剪数据
-        scrollView.zoomScale = lastCropData.zoomScale
-        scrollView.contentSize = lastCropData.contentSize
-        imageView.frame = lastCropData.imageViewFrame
-        scrollView.contentOffset = lastCropData.contentOffset
-        setCropRect(lastCropData.rect, animated: true)
-        
-        // minimumZoomScale
-        scrollView.maximumZoomScale = maximumZoomScale
-        scrollView.minimumZoomScale = getMinimumZoomScale(with: lastCropData.rect.size, imageSize: lastCropData.imageViewFrame.size)
-        
-        setupContentInset()
-        
-        // CropLayer
-        let cropOffsetX = UIScreen.main.bounds.width
-        let cropOffsetY = UIScreen.main.bounds.height
-        let scale = lastCropData.zoomScale
-        let rectPathRect = CGRect(origin: CGPoint(x: (cropRealRect.minX - oldImageViewFrame.minX) / scale + cropOffsetX,
-                                                  y: (cropRealRect.minY - oldImageViewFrame.minY) / scale + cropOffsetY),
-                                  size: CGSize(width: cropRealRect.width / scale,
-                                               height: cropRealRect.height / scale))
-        let cropPath = UIBezierPath(rect: cropLayerEnter.frame)
-        let rectPath = UIBezierPath(rect: rectPathRect)
-        cropPath.append(rectPath)
-        cropLayerEnter.path = cropPath.cgPath
-        imageView.addSubview(cropLayerEnter)
-        cropLayerLeave.removeFromSuperview()
-        
-        let lastCropSize = lastCropData.rect.size.reversed(!rotateState.isPortrait)
-        let newRectPathRect = CGRect(origin: CGPoint(x: lastCropData.contentOffset.x / scale + cropOffsetX,
-                                                     y: lastCropData.contentOffset.y / scale + cropOffsetY),
-                                     size: CGSize(width: lastCropSize.width / scale,
-                                                  height: lastCropSize.height / scale))
-        let newCropPath = UIBezierPath(rect: cropLayerEnter.frame)
-        let newRectPath = UIBezierPath(rect: newRectPathRect)
-        newCropPath.append(newRectPath)
+    private func layoutStartCropped(with option: EditorCropOption?) {
+        var draft = lastCropData
+        var crop = draft.resolvedSourceRect
+        // Fit the required aspect inside the saved region without changing the cancel target.
+        if let option = option, case .custom = option {
+            cropOption = option
+            let aspect = rotateState.isPortrait ? option.ratioOfWidth : option.ratioOfHeight
+            let unitAspect = aspect * image.size.height / image.size.width
+            let width = min(crop.width, crop.height * unitAspect)
+            let height = min(crop.height, crop.width / unitAspect)
+            crop = CGRect(x: crop.midX - width / 2, y: crop.midY - height / 2, width: width, height: height)
+            draft.sourceRect = crop
+            draft.didCrop = width < 1 || height < 1
+        }
+        layoutCropViewport(draft)
+
+        let imageBounds = imageView.bounds
+        let cropInImage = CGRect(x: imageBounds.minX + crop.minX * imageBounds.width,
+                                 y: imageBounds.minY + crop.minY * imageBounds.height,
+                                 width: crop.width * imageBounds.width,
+                                 height: crop.height * imageBounds.height)
+        let cropInMask = cropInImage.offsetBy(dx: -cropLayerEnter.frame.minX,
+                                              dy: -cropLayerEnter.frame.minY)
+        let newCropPath = UIBezierPath(rect: cropLayerEnter.bounds)
+        newCropPath.append(UIBezierPath(rect: cropInMask))
         let cropAnimation = CABasicAnimation.create(duration: 0.25, fromValue: cropLayerEnter.path, toValue: newCropPath.cgPath)
         cropLayerEnter.cropLayer.add(cropAnimation, forKey: "path")
         cropLayerEnter.path = newCropPath.cgPath
     }
     
-    /// 布局裁剪结束
-    func layoutEndCrop(_ fromCache: Bool = false) {
-        if fromCache {
-            rotateState = lastCropData.rotateState
-            scrollView.transform = CGAffineTransform(rotationAngle: rotateState.angle)
-            scrollView.bounds = CGRect(origin: .zero, size: scrollView.bounds.size.reversed(!rotateState.isPortrait))
-            
-            let top = cropY
-            let bottom = cropBottomOffset
-            scrollView.frame = CGRect(x: cropX, y: top, width: bounds.width-cropX*2, height: bounds.height-top-bottom)
-            scrollView.zoomScale = lastCropData.zoomScale
-            scrollView.contentSize = lastCropData.contentSize
-            imageView.frame = lastCropData.imageViewFrame
-            scrollView.contentOffset = lastCropData.contentOffset
-            setCropRect(lastCropData.rect)
-            didCrop = cropRect.size.roundTo(places: 1) != (scrollView.contentSize.reversed(!rotateState.isPortrait).roundTo(places: 1))
-            
-            scrollView.maximumZoomScale = maximumZoomScale
-            scrollView.minimumZoomScale = getMinimumZoomScale(with: lastCropData.rect.size, imageSize: lastCropData.imageViewFrame.size)
+    func currentCropData() -> CropData {
+        var data = lastCropData
+        data.rotateState = rotateState
+        data.cropOptionIdx = options.cropOptions.firstIndex(of: cropOption) ?? 0
+        data.cropRatio = cropOption == .free ? 0 : cropOption.ratioOfWidth
+        data.rect = cropRect
+        // A dragged corner moves before the scroll view adjusts its offset.
+        let opening = imageView.convert(cropRect, from: self)
+        data.contentOffset = opening.origin.multipliedBy(scrollView.zoomScale)
+        data.imageViewFrame = imageView.frame
+        let size = cropRect.size.reversed(!rotateState.isPortrait)
+        let width = imageView.frame.width
+        let height = imageView.frame.height
+        guard size.width > 0, size.height > 0, width > 0, height > 0 else { return data }
+
+        data.didCrop = width - size.width > 0.1 || height - size.height > 0.1
+        data.sourceRect = data.sourceRectFromViewport
+        return data
+    }
+
+    func restoreCrop(_ data: CropData, from opening: CGRect? = nil) {
+        let wasCropping = isCrop
+        isCrop = true // Suppress zoom delegate adjustments while rebuilding the viewport.
+        lastCropData = data
+        cropOption = data.resolvedOption(in: options.cropOptions)
+        if data.didCropOrRotate {
+            layoutEndCrop(from: opening)
         } else {
-            lastCropData.didCrop = didCrop
-            lastCropData.rect = cropRect
-            lastCropData.zoomScale = scrollView.zoomScale
-            lastCropData.contentSize = scrollView.contentSize
-            lastCropData.contentOffset = scrollView.contentOffset
-            lastCropData.imageViewFrame = imageView.frame
-            lastCropData.rotateState = rotateState
-            context.action(.cropFinish(lastCropData))
+            didCrop = false
+            rotateState = .portrait
+            scrollView.transform = .identity
+            cropLayerLeave.removeFromSuperview()
+            layout()
+            cropRealRect = imageView.frame
+            setupUncroppedMask()
         }
-        
+        isCrop = wasCropping
+        updateSubviewFrame()
+    }
+
+    // The scroll view uses source-image axes even when the crop box rotates
+    // with the image. Only the box and viewport sizes need their axes swapped.
+    func layoutCropViewport(_ data: CropData) {
+        scrollView.bouncesZoom = true
+        let unitRect = data.resolvedSourceRect
+        let available = cropScrollViewFrame
+        let isQuarterTurn = !data.rotateState.isPortrait
+        let sourceSize = CGSize(width: image.size.width * unitRect.width, height: image.size.height * unitRect.height)
+        let displayedSize = sourceSize.reversed(isQuarterTurn)
+        let factor = min(available.width / displayedSize.width, available.height / displayedSize.height)
+        let boxSize = displayedSize.multipliedBy(factor)
+        let box = CGRect(x: available.midX - boxSize.width / 2, y: available.midY - boxSize.height / 2,
+                         width: boxSize.width, height: boxSize.height)
+        let viewportSize = available.size.reversed(isQuarterTurn)
+        let holeSize = box.size.reversed(isQuarterTurn)
+        let imageSize = image.size.multipliedBy(factor)
+        let zoom = imageSize.width / max(1, baseImageBounds.width)
+        let offset = CGPoint(x: unitRect.minX * imageSize.width, y: unitRect.minY * imageSize.height)
+
+        rotateState = data.rotateState
+        didCrop = data.didCrop
+        scrollView.transform = CGAffineTransform(rotationAngle: rotateState.angle)
+        scrollView.center = CGPoint(x: available.midX, y: available.midY)
+        scrollView.bounds.size = viewportSize
+        scrollView.maximumZoomScale = max(zoom, maximumZoomScale)
+        scrollView.minimumZoomScale = zoom * max(holeSize.width / imageSize.width,
+                                                 holeSize.height / imageSize.height)
+        scrollView.zoomScale = zoom
+        imageView.frame = CGRect(x: (viewportSize.width - holeSize.width) / 2,
+                                 y: (viewportSize.height - holeSize.height) / 2,
+                                 width: imageSize.width, height: imageSize.height)
+        scrollView.contentSize = imageSize
+        setCropRect(box)
+        cropStartPanRect = box
+        setupContentInset()
+        scrollView.contentOffset = offset
+    }
+
+    /// 布局裁剪结束
+    private func layoutEndCrop(from opening: CGRect?) {
+        layoutCropViewport(lastCropData)
         let scale = scrollView.zoomScale
         let isPortrait = rotateState.isPortrait
         let boundsSize = bounds.size.reversed(!isPortrait)
         let reversedCropRect = cropRect.size.reversed(!isPortrait)
         let imageFrameSize = imageView.frame.size
-        let contentSize = CGSize(width: bounds.width, height: bounds.width * cropRect.height / cropRect.width).reversed(!isPortrait)
+        let previewWidth = bounds.width > bounds.height
+            ? min(bounds.width, bounds.height * cropRect.width / cropRect.height)
+            : bounds.width
+        let contentSize = CGSize(width: previewWidth, height: previewWidth * cropRect.height / cropRect.width).reversed(!isPortrait)
         let imageSize = CGSize(width: contentSize.width * imageFrameSize.width / reversedCropRect.width,
                                height: contentSize.height * imageFrameSize.height / reversedCropRect.height)
 
@@ -267,50 +296,35 @@ extension PhotoEditorContentView {
         
         // Set
         scrollView.minimumZoomScale = cropOrRotate ? scale : 1.0
+        scrollView.bouncesZoom = !cropOrRotate
         cropRealRect = CGRect(origin: CGPoint(x: x, y: y), size: contentSize)
         cropContext.contentSize = contentSize
-        UIView.animate(withDuration: fromCache ? 0 : 0.25) {
-            self.scrollView.frame = self.bounds
-            self.scrollView.contentInset = .zero
-            
-            self.imageView.frame.origin = CGPoint(x: x - offsetX, y: y - offsetY)
-            self.imageView.frame.size = imageSize
-            self.scrollView.contentSize = contentSize
-            self.cropContext.imageViewFrame = self.imageView.frame
-            self.cropContext.croppedSize = CGSize(width: self.cropRealRect.minX - self.imageView.frame.minX,
-                                                  height: self.cropRealRect.minY - self.imageView.frame.minY)
-        }
-        
+        scrollView.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        scrollView.bounds.size = boundsSize
+        scrollView.contentInset = .zero
+
+        imageView.frame.origin = CGPoint(x: x - offsetX, y: y - offsetY)
+        imageView.frame.size = imageSize
+        scrollView.contentSize = contentSize
+        scrollView.contentOffset = .zero
+        cropContext.imageViewFrame = imageView.frame
+        cropContext.croppedSize = CGSize(width: cropRealRect.minX - imageView.frame.minX,
+                                         height: cropRealRect.minY - imageView.frame.minY)
+
         // CropLayer
         guard cropOrRotate else { return }
-        cropLayerLeave.frame = imageView.bounds
-        let cropOffsetX = UIScreen.main.bounds.width
-        let cropOffsetY = UIScreen.main.bounds.height
-        cropLayerLeave.frame.origin.x -= cropOffsetX
-        cropLayerLeave.frame.origin.y -= cropOffsetY
-        cropLayerLeave.frame.size.width += cropOffsetX * 4
-        cropLayerLeave.frame.size.height += cropOffsetY * 4
-        imageView.addSubview(cropLayerLeave)
-        
-        let rectPathRect = CGRect(origin: CGPoint(x: contentOffset.x / scale + cropOffsetX,
-                                                  y: contentOffset.y / scale + cropOffsetY),
-                                  size: CGSize(width: reversedCropRect.width / scale,
-                                               height: reversedCropRect.height / scale))
-        let cropPath = UIBezierPath(rect: cropLayerLeave.frame)
-        let rectPath = UIBezierPath(rect: rectPathRect)
-        cropPath.append(rectPath)
-        cropLayerLeave.path = cropPath.cgPath
-        
-        // 因为要使 TextView 超出 Image 隐藏起来，所以四周增加一段蒙版
-        let newRectPathRect = CGRect(origin: CGPoint(x: (cropRealRect.minX - imageView.frame.minX) / scale + cropOffsetX,
-                                                     y: (cropRealRect.minY - imageView.frame.minY) / scale + cropOffsetY),
+        let padding = preparePreviewMask()
+        let newRectPathRect = CGRect(origin: CGPoint(x: (cropRealRect.minX - imageView.frame.minX) / scale + padding,
+                                                     y: (cropRealRect.minY - imageView.frame.minY) / scale + padding),
                                      size: CGSize(width: cropRealRect.width / scale,
                                                   height: cropRealRect.height / scale))
-        let newCropPath = UIBezierPath(rect: cropLayerLeave.frame)
+        let newCropPath = UIBezierPath(rect: cropLayerLeave.bounds)
         let newRectPath = UIBezierPath(rect: newRectPathRect)
         newCropPath.append(newRectPath)
-        if !fromCache {
-            let cropAnimation = CABasicAnimation.create(duration: 0.25, fromValue: cropLayerLeave.path, toValue: newCropPath.cgPath)
+        if let opening = opening {
+            let startPath = UIBezierPath(rect: cropLayerLeave.bounds)
+            startPath.append(UIBezierPath(rect: opening.offsetBy(dx: padding, dy: padding)))
+            let cropAnimation = CABasicAnimation.create(duration: 0.25, fromValue: startPath.cgPath, toValue: newCropPath.cgPath)
             cropLayerLeave.cropLayer.add(cropAnimation, forKey: "path")
         }
         cropLayerLeave.displayRect = newRectPathRect
@@ -378,33 +392,38 @@ extension PhotoEditorContentView {
             self.scrollView.minimumZoomScale = self.getMinimumZoomScale(with: newCropRect.size, imageSize: newImageFrame.size)
             self.scrollView.maximumZoomScale = self.maximumZoomScale
             self.setMirrorCropRect(newCropRect, animated: true)
+            self.setCropRect(newCropRect)
         } completion: { _ in
-            self.setCropRect(newCropRect, animated: false)
+            guard self.isCrop else { return }
             self.setCropHidden(false, animated: true, inRotation: true)
             self.mirrorCropView.isHidden = true
             self.setupContentInset()
-            
-            if case let .custom(w, h) = self.cropOption {
-                self.cropOption = .custom(w: h, h: w)
-            }
         }
     }
     
     /// 设置无裁剪状态时的遮罩
     internal func setupCropLayer() {
         guard !cropOrRotate && !cropContext.isCrop && cropLayerLeave.superview == nil else { return }
-        cropLayerLeave.frame = imageView.bounds
-        let cropOffsetX = UIScreen.main.bounds.width
-        let cropOffsetY = UIScreen.main.bounds.height
-        cropLayerLeave.frame.origin.x -= cropOffsetX
-        cropLayerLeave.frame.origin.y -= cropOffsetY
-        cropLayerLeave.frame.size.width += cropOffsetX * 4
-        cropLayerLeave.frame.size.height += cropOffsetY * 4
-        imageView.addSubview(cropLayerLeave)
-        
-        let rectPathRect = CGRect(origin: CGPoint(x: cropOffsetX, y: cropOffsetY),
+        setupUncroppedMask()
+    }
+
+    private func preparePreviewMask() -> CGFloat {
+        // Keep a symmetric margin in image coordinates through rotation and zoom.
+        let diagonal = hypot(bounds.width, bounds.height)
+        let padding = ceil(2 * diagonal / min(1, scrollView.zoomScale))
+        UIView.performWithoutAnimation {
+            cropLayerLeave.frame = imageView.bounds.insetBy(dx: -padding, dy: -padding)
+            imageView.addSubview(cropLayerLeave)
+            cropLayerLeave.layoutIfNeeded()
+        }
+        return padding
+    }
+
+    private func setupUncroppedMask() {
+        let padding = preparePreviewMask()
+        let rectPathRect = CGRect(origin: CGPoint(x: padding, y: padding),
                                   size: scrollView.contentSize)
-        let cropPath = UIBezierPath(rect: cropLayerLeave.frame)
+        let cropPath = UIBezierPath(rect: cropLayerLeave.bounds)
         let rectPath = UIBezierPath(rect: rectPathRect)
         cropPath.append(rectPath)
         cropLayerLeave.displayRect = rectPathRect
@@ -734,6 +753,7 @@ extension PhotoEditorContentView {
             self.scrollView.contentOffset = offset
             self.imageView.frame = newImageFrame
         }) { _ in
+            guard self.cropRect == newCropRect, self.isCrop else { return }
             self.setupContentInset()
             self.scrollView.contentSize = self.imageView.frame.size
             self.scrollView.minimumZoomScale = self.getMinimumZoomScale(with: newCropRect.size, imageSize: self.imageView.frame.size)
@@ -799,11 +819,6 @@ extension PhotoEditorContentView {
     fileprivate var cropOption: EditorCropOption {
         get { return cropContext.cropOption }
         set { cropContext.cropOption = newValue }
-    }
-    /// 上次裁剪开始时图片的Bounds
-    fileprivate var lastScrollViewBounds: CGRect {
-        get { return cropContext.lastScrollViewBounds }
-        set { cropContext.lastScrollViewBounds = newValue }
     }
     /// 上次裁剪开始时图片的Bounds
     fileprivate var lastImageViewBounds: CGRect {

@@ -22,14 +22,11 @@ final class PhotoEditingStack {
     
     // 以下字段是输出时用于计算的临时变量，不需要缓存
     var originImage: UIImage = .init()
-    var mosaicImages: [UIImage] = []
+    private var mosaicImages: [UIImage] = []
     var originImageViewBounds: CGRect = .zero
-    var cropRect: CGRect = .zero
-    var cropImageViewFrame: CGRect = .zero
     
     private let identifier: String
     private let cache = CodableCacheTool(module: .editor(.default))
-    private var drawer: [GraphicsDrawing] = []
     
     init(identifier: String) {
         self.identifier = identifier
@@ -63,6 +60,8 @@ extension PhotoEditingStack {
         var cropData: CropData = .init()
         var textData: [TextData] = []
         var outputImageData: Data?
+        var textCanvasWidth: CGFloat?
+        var drawingCanvasWidth: CGFloat?
     }
     
     func setBrushData(_ dataList: [BrushData]) {
@@ -106,9 +105,11 @@ extension PhotoEditingStack {
         }
     }
     
-    func setOutputImage(_ image: UIImage) {
+    func setOutputImage(_ image: UIImage, textCanvasWidth: CGFloat) {
         guard let data = image.pngData() else { return }
         edit.outputImageData = data
+        edit.textCanvasWidth = textCanvasWidth
+        edit.drawingCanvasWidth = originImageViewBounds.width
     }
     
     func canvasUndo() {
@@ -153,6 +154,8 @@ extension PhotoEditingStack.Edit: Equatable {
             && lhs.cropData == rhs.cropData
             && lhs.textData == rhs.textData
             && lhs.outputImageData == rhs.outputImageData
+            && lhs.textCanvasWidth == rhs.textCanvasWidth
+            && lhs.drawingCanvasWidth == rhs.drawingCanvasWidth
     }
 }
 
@@ -160,35 +163,26 @@ extension PhotoEditingStack.Edit: Equatable {
 // MARK: - Output
 extension PhotoEditingStack {
     
-    private func prepareOutput() {
-        drawer = []
-        guard let sourceImage = CIImage(image: originImage) else { return }
-        let imageSize = sourceImage.extent.size
-        let size = originImageViewBounds.size
-        let scale = imageSize.width / size.width
-        
-        // 先绘制马赛克，再绘制画笔，最后绘制文本
-        edit.mosaicData.forEach { data in
-            self.drawer.append(BlurredMask(paths: data.drawnPaths, scale: scale, blurImage: mosaicImages[data.idx]))
+    // Repair cached indices once, before either the preview or the exporter reads them.
+    func configureMosaics(_ images: [UIImage], fallback: Int) -> Bool {
+        mosaicImages = images
+        guard !edit.mosaicData.isEmpty else { return true }
+        guard images.indices.contains(fallback) else { return false }
+        edit.mosaicData = edit.mosaicData.map { data in
+            guard !images.indices.contains(data.idx) else { return data }
+            return MosaicData(idx: fallback, drawnPaths: data.drawnPaths)
         }
-        drawer.append(CanvasMask(paths: edit.brushData.map { $0.drawnPath }, scale: scale))
-        edit.textData.forEach { data in
-            self.drawer.append(TextMask(data: data, scale: scale))
-        }
+        return true
     }
-    
+
     private func cropImage(_ image: UIImage) -> UIImage {
         guard let source = image.cgImage else { return image }
-        let size = image.size
-        let imageFrame = cropImageViewFrame
-        
-        var rect: CGRect = .zero
-        rect.origin.x = (cropRect.origin.x - imageFrame.origin.x) / imageFrame.width * size.width
-        rect.origin.y = (cropRect.origin.y - imageFrame.origin.y) / imageFrame.height * size.height
-        rect.size.width = size.width * cropRect.width / imageFrame.width
-        rect.size.height = size.height * cropRect.height / imageFrame.height
-        
-        guard let resultImage = source.cropping(to: rect) else { return image }
+        guard edit.cropData.didCrop else { return image }
+        let unitRect = edit.cropData.resolvedSourceRect
+        let pixels = CGRect(x: 0, y: 0, width: source.width, height: source.height)
+        let rect = CGRect(x: unitRect.minX * pixels.width, y: unitRect.minY * pixels.height,
+                          width: unitRect.width * pixels.width, height: unitRect.height * pixels.height)
+        guard let resultImage = source.cropping(to: rect.integral.intersection(pixels)) else { return image }
         return UIImage(cgImage: resultImage)
     }
     
@@ -196,8 +190,8 @@ extension PhotoEditingStack {
         guard edit.cropData.rotateState != .portrait, let cgImage = getCGImage(image) else { return image }
         let radians = edit.cropData.rotateState.angle
         var newSize = CGRect(origin: .zero, size: image.size).applying(CGAffineTransform(rotationAngle: radians)).size
-        newSize.width = floor(newSize.width)
-        newSize.height = floor(newSize.height)
+        newSize.width = newSize.width.rounded()
+        newSize.height = newSize.height.rounded()
         
         return UIGraphicsImageRenderer.init(size: newSize, format: getImageRendererFormat()).image { rendererContext in
             let context = rendererContext.cgContext
@@ -211,9 +205,12 @@ extension PhotoEditingStack {
     }
     
     func output() -> UIImage? {
-        prepareOutput()
+        guard originImageViewBounds.width > 0,
+              edit.mosaicData.allSatisfy({ mosaicImages.indices.contains($0.idx) }) else { return nil }
         guard let cgImage = getCGImage(originImage), let ciImage = CIImage(image: originImage) else { return nil }
         let canvasSize = ciImage.extent.size
+        let scale = canvasSize.width / originImageViewBounds.width
+        var masksRendered = false
         
         let image = UIGraphicsImageRenderer.init(size: canvasSize, format: getImageRendererFormat()).image { rendererContext in
             let context = rendererContext.cgContext
@@ -226,10 +223,17 @@ extension PhotoEditingStack {
             context.restoreGState()
             
             // 绘制马赛克 & 画笔 & 文本
-            self.drawer.forEach {
-                $0.draw(in: context, size: canvasSize)
+            for data in edit.mosaicData {
+                let mask = BlurredMask(paths: data.drawnPaths, scale: scale, blurImage: mosaicImages[data.idx])
+                guard mask.draw(in: context, size: canvasSize) else { return }
+            }
+            masksRendered = true
+            CanvasMask(paths: edit.brushData.map { $0.drawnPath }, scale: scale).draw(in: context, size: canvasSize)
+            for data in edit.textData {
+                TextMask(data: data, scale: scale).draw(in: context, size: canvasSize)
             }
         }
+        guard masksRendered else { return nil }
         return rotateImage(cropImage(image))
     }
 }
@@ -257,6 +261,7 @@ extension PhotoEditingStack {
     private func getCGImage(_ image: UIImage) -> CGImage? {
         guard let ciImage = CIImage(image: image) else { return nil }
         let ciContext = CIContext(options: [.useSoftwareRenderer : false, .highQualityDownsample : true])
-        return ciContext.createCGImage(ciImage, from: ciImage.extent, format: .RGBA8, colorSpace: ciImage.colorSpace ?? CGColorSpaceCreateDeviceRGB())
+        let colorSpace = ciImage.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
+        return ciContext.createCGImage(ciImage, from: ciImage.extent, format: .RGBA8, colorSpace: colorSpace)
     }
 }

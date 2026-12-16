@@ -31,7 +31,7 @@ final class PhotoEditorController: AnyImageViewController {
         let view = EditorToolView(frame: self.view.bounds, context: context)
         view.brushToolView.undoButton.isEnabled = stack.edit.canvasCanUndo
         view.mosaicToolView.undoButton.isEnabled = stack.edit.mosaicCanUndo
-        view.cropToolView.currentOptionIdx = stack.edit.cropData.cropOptionIdx
+        view.cropToolView.currentOption = stack.edit.cropData.resolvedOption(in: options.cropOptions)
         return view
     }()
     private lazy var backButton: UIButton = {
@@ -43,12 +43,9 @@ final class PhotoEditorController: AnyImageViewController {
         return view
     }()
     
-    private var isReady: Bool = false
-    private var image: UIImage = UIImage() {
-        didSet {
-            isReady = true
-        }
-    }
+    private enum MosaicState { case loading, ready, failed }
+    private var mosaicState: MosaicState = .loading
+    private var image = UIImage()
     private let resource: EditorPhotoResource
     private let options: EditorPhotoOptionsInfo
     private let context: PhotoEditorContext
@@ -83,7 +80,7 @@ final class PhotoEditorController: AnyImageViewController {
     
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        showHUDIfNeeded()
+        if mosaicState == .loading { view.hud.show() }
         toolView.hiddenToolBarIfNeeded()
     }
     
@@ -123,18 +120,19 @@ final class PhotoEditorController: AnyImageViewController {
         }
         backButton.snp.makeConstraints { maker in
             if #available(iOS 11.0, *) {
-                let topOffset = ScreenHelper.statusBarFrame.height <= 20 ? 20 : 10
+                let topOffset: CGFloat = 10
                 maker.top.equalTo(view.safeAreaLayoutGuide).offset(topOffset)
             } else {
                 maker.top.equalToSuperview().offset(30)
             }
-            maker.left.equalToSuperview().offset(10)
+            maker.leading.equalTo(view.safeAreaLayoutGuide).offset(10)
             maker.width.height.equalTo(50)
         }
         placeholderImageView.snp.makeConstraints { maker in
             maker.edges.equalToSuperview()
         }
         
+        contentView.isHidden = !stack.edit.mosaicData.isEmpty
         if let data = stack.edit.outputImageData, let image = UIImage(data: data) {
             setPlaceholderImage(image)
         }
@@ -143,43 +141,46 @@ final class PhotoEditorController: AnyImageViewController {
     }
     
     private func setupMosaicView() {
-        contentView.setupMosaicView { [weak self] _ in
+        contentView.setupMosaicView { [weak self] success in
             guard let self = self else { return }
-            self.setupData()
-            if let toolOption = self.context.toolOption, toolOption == .mosaic {
-                self.contentView.mosaic?.isUserInteractionEnabled = true
-            }            
-            self.contentView.updateView(with: self.stack.edit) { [weak self] in
-                self?.toolView.mosaicToolView.setMosaicIdx(self?.stack.edit.mosaicData.last?.idx ?? 0)
-                let delay = (self?.stack.edit.mosaicData.isEmpty ?? true) ? 0.0 : 0.25
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in // 这里稍微延迟一下，给马赛克图层创建留点时间
-                    self?.contentView.isHidden = false
-                    self?.placeholderImageView.isHidden = true
-                    self?.view.hud.hide()
-                }
+            self.view.hud.hide()
+            self.mosaicState = success ? .ready : .failed
+            if !success {
+                self.toolView.editOptionsView.disableMosaic()
             }
+            let images = self.contentView.mosaic?.mosaicImage ?? []
+            let fallback = self.options.mosaicOptions.firstIndex(of: .default)
+                ?? self.toolView.mosaicToolView.currentIdx
+            guard self.stack.configureMosaics(images, fallback: fallback) else {
+                // Never expose the source photo if cached masks cannot be restored.
+                self.contentView.isHidden = true
+                self.delegate?.photoEditorDidCancel(self)
+                return
+            }
+            self.contentView.layoutIfNeeded()
+            self.contentView.restoreInitialEdit(self.stack.edit)
+            self.stack.originImage = self.image
+            self.stack.originImageViewBounds = self.contentView.baseImageBounds
+            let tool = self.toolView.mosaicToolView
+            tool.setMosaicIdx(self.stack.edit.mosaicData.last?.idx ?? tool.currentIdx)
+            self.contentView.isHidden = false
+            self.placeholderImageView.isHidden = true
+            self.toolView.selectFirstItemIfNeeded()
         }
     }
-    
-    private func setupData() {
-        stack.originImage = image
-        stack.mosaicImages = contentView.mosaic?.mosaicImage ?? []
-        stack.originImageViewBounds = contentView.imageView.bounds
-        toolView.selectFirstItemIfNeeded()
+
+    func showExportFailure(_ error: AnyImageError) {
+        placeholderImageView.isHidden = true
+        contentView.isHidden = false
+        showAlert(message: error.localizedDescription, stringConfig: options.theme)
     }
-    
+
     private func setPlaceholderImage(_ image: UIImage) {
         contentView.isHidden = true
         placeholderImageView.image = image
         placeholderImageView.isHidden = false
         placeholderImageView.contentMode = .scaleAspectFit
-        let screen = ScreenHelper.mainBounds.size
-        let h = image.size.height / image.size.width * screen.width
-        if h > screen.height {
-            let offsetY = (h - screen.height) / 2
-            placeholderImageView.contentMode = .scaleAspectFill
-            placeholderImageView.transform = CGAffineTransform.identity.translatedBy(x: 0, y: offsetY)
-        }
+        placeholderImageView.clipsToBounds = true
     }
     
     override var prefersStatusBarHidden: Bool {
@@ -201,16 +202,6 @@ extension PhotoEditorController {
     
     /// 获取最终的图片
     private func getResultImage() -> UIImage? {
-        stack.cropRect = contentView.cropContext.cropRealRect
-        let tmpScale = contentView.scrollView.zoomScale
-        let tmpOffset = contentView.scrollView.contentOffset
-        let tmpContentSize = contentView.scrollView.contentSize
-        contentView.scrollView.zoomScale = contentView.scrollView.minimumZoomScale
-        stack.cropImageViewFrame = contentView.imageView.frame
-        contentView.scrollView.zoomScale = tmpScale
-        contentView.scrollView.contentOffset = tmpOffset
-        contentView.scrollView.contentSize = tmpContentSize
-        
         // 由于 TextView 的位置是基于放大后图片的位置，所以在输出时要改回原始比例计算坐标位置
         let textScale = stack.originImageViewBounds.size.width / contentView.imageView.bounds.width
         contentView.calculateFinalFrame(with: textScale)
@@ -222,17 +213,6 @@ extension PhotoEditorController {
     private func saveEditPath() {
         if options.cacheIdentifier.isEmpty { return }
         stack.save()
-    }
-    
-    private func showHUDIfNeeded() {
-        if !isReady || contentView.mosaic == nil {
-            view.hud.show()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                if self.isReady &&  self.contentView.mosaic != nil {
-                    self.view.hud.hide()
-                }
-            }
-        }
     }
     
     private func setTool(hidden: Bool, animated: Bool = true) {
@@ -342,14 +322,19 @@ extension PhotoEditorController {
             delegate?.photoEditorDidCancel(self)
             trackObserver?.track(event: .editorBack, userInfo: [.page: AnyImagePage.editorPhoto])
         case .done:
+            guard mosaicState != .loading else { return false }
+            guard let image = getResultImage() else {
+                showAlert(message: AnyImageError.exportFailed.localizedDescription, stringConfig: options.theme)
+                return false
+            }
             contentView.deactivateAllTextView()
-            guard let image = getResultImage() else { return false }
             setPlaceholderImage(image)
-            stack.setOutputImage(image)
+            stack.setOutputImage(image, textCanvasWidth: contentView.imageView.bounds.width)
             saveEditPath()
             delegate?.photoEditor(self, didFinishEditing: image, isEdited: stack.edit.isEdited)
             trackObserver?.track(event: .editorDone, userInfo: [.page: AnyImagePage.editorPhoto])
         case .toolOptionChanged(let option):
+            if option == .mosaic, mosaicState != .ready { return false }
             context.toolOption = option
             toolOptionsDidChanged(option: option)
         case .brushBeginDraw, .mosaicBeginDraw:
@@ -385,6 +370,7 @@ extension PhotoEditorController {
                 return true
             }
             backButton.isHidden = false
+            toolView.cropToolView.currentOption = stack.edit.cropData.resolvedOption(in: options.cropOptions)
             contentView.cropCancel { [weak self] (_) in
                 self?.didEndCropping()
             }
@@ -439,17 +425,11 @@ extension PhotoEditorController {
             trackObserver?.track(event: .editorPhotoText, userInfo: [:])
         case .crop:
             willBeginCrop()
-            if let option = options.cropOptions.first, !contentView.cropContext.didCrop {
-                toolView.cropToolView.currentOption = option
-                contentView.cropStart(with: option)
-            } else {
-                contentView.cropStart()
-            }
+            let saved = stack.edit.cropData
+            toolView.cropToolView.currentOption = saved.resolvedOption(in: options.cropOptions)
+            contentView.cropStart(with: saved.optionForCropStart(in: options.cropOptions))
             trackObserver?.track(event: .editorPhotoCrop, userInfo: [:])
         case .mosaic:
-            if contentView.mosaic == nil {
-                view.hud.show()
-            }
             contentView.mosaic?.isUserInteractionEnabled = true
             trackObserver?.track(event: .editorPhotoMosaic, userInfo: [:])
         }

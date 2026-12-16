@@ -57,7 +57,9 @@ final class CropGridView: UIView {
     }
     
     override func draw(_ rect: CGRect) {
-        let bgPath = UIBezierPath(rect: rect)
+        // The viewport can extend past the old bounds during a device rotation.
+        let margin = hypot(bounds.width, bounds.height)
+        let bgPath = UIBezierPath(rect: bounds.insetBy(dx: -margin, dy: -margin))
         let rectPath = UIBezierPath(rect: cropRect)
         bgPath.append(rectPath)
         

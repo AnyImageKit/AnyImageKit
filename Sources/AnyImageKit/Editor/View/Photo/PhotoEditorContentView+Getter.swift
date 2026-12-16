@@ -22,14 +22,12 @@ extension PhotoEditorContentView {
     /// 取图片适屏size
     var fitSize: CGSize {
         guard let image = imageView.image else { return CGSize.zero }
-        let width = scrollView.bounds.width
-        if cropContext.rotateState.isPortrait {
-            let scale = image.size.height / image.size.width
-            return CGSize(width: width, height: scale * width)
-        } else {
-            let scale = image.size.width / image.size.height
-            return CGSize(width: width, height: scale * width)
-        }
+        let viewport = scrollView.bounds.size
+        let size = image.size.reversed(!cropContext.rotateState.isPortrait)
+        let width = viewport.width > viewport.height
+            ? min(viewport.width, viewport.height * size.width / size.height)
+            : viewport.width
+        return CGSize(width: width, height: size.height / size.width * width)
     }
     /// 取图片适屏frame
     var fitFrame: CGRect {
@@ -68,11 +66,11 @@ extension PhotoEditorContentView {
 extension PhotoEditorContentView {
     /// 裁剪 X 的偏移量
     var cropX: CGFloat {
-        return 15
+        return safeAreaInsets.left + 15
     }
     /// 裁剪 Y 的偏移量
     var cropY: CGFloat {
-        let topOffset: CGFloat = ScreenHelper.statusBarFrame.height == 0 ? 25 : 0
+        let topOffset: CGFloat = topMargin == 0 ? 25 : 0
         return topMargin + topOffset + 15
     }
     /// 裁剪底部的偏移量
@@ -82,14 +80,13 @@ extension PhotoEditorContentView {
     /// 裁剪的scrollView frame
     var cropScrollViewFrame: CGRect {
         let y = cropY
-        let height = bounds.height - y - cropBottomOffset
-        return CGRect(x: cropX, y: y, width: bounds.width-cropX*2, height: height)
+        let height = max(1, bounds.height - y - cropBottomOffset)
+        let width = max(1, bounds.width - cropX - safeAreaInsets.right - 15)
+        return CGRect(x: cropX, y: y, width: width, height: height)
     }
     /// 裁剪区最大的Size
     var cropMaxSize: CGSize {
-        let y = cropY
-        let height = bounds.height - y - cropBottomOffset
-        return CGSize(width: bounds.width-cropX*2, height: height)
+        cropScrollViewFrame.size
     }
     /// 裁剪的图片size
     var cropSize: CGSize {

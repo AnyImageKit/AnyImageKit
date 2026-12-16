@@ -73,7 +73,7 @@ final class PhotoEditorContentView: UIView {
     }()
     /// 裁剪框的矩形
     private(set) lazy var gridView: CropGridView = {
-        let view = CropGridView(frame: UIScreen.main.bounds)
+        let view = CropGridView(frame: bounds)
         return view
     }()
     /// 用于裁剪后把其他区域以黑色layer盖住
@@ -109,6 +109,10 @@ final class PhotoEditorContentView: UIView {
     /// 裁剪数据
     internal var cropContext: PhotoEditorCropContext = .init()
     
+    private var laidOutSize: CGSize = .zero
+    private var laidOutInsets: UIEdgeInsets = .zero
+    private(set) var baseImageBounds: CGRect = .zero
+
     init(frame: CGRect, image: UIImage, context: PhotoEditorContext) {
         self.image = image
         self.context = context
@@ -116,19 +120,40 @@ final class PhotoEditorContentView: UIView {
         backgroundColor = .black
         setupView()
         layout()
-        
-        if cropContext.cropRealRect == .zero {
-            cropContext.cropRealRect = imageView.frame
-        }
+        baseImageBounds = imageView.bounds
+        laidOutSize = bounds.size
+        cropContext.cropRealRect = imageView.frame
         updateSubviewFrame()
     }
-    
+
     required init?(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
     
     override func layoutSubviews() {
         super.layoutSubviews()
+        if bounds.width > 0, bounds.height > 0,
+           bounds.size != laidOutSize || safeAreaInsets != laidOutInsets {
+            laidOutSize = bounds.size
+            laidOutInsets = safeAreaInsets
+            gridView.frame = bounds
+            if baseImageBounds.isEmpty {
+                layout()
+                baseImageBounds = imageView.bounds
+            }
+            if cropContext.isCrop {
+                let draft = currentCropData()
+                layoutCropViewport(draft)
+                updateSubviewFrame()
+            } else {
+                let textWidth = imageView.bounds.width
+                restoreCrop(cropContext.lastCropData)
+                if textWidth > 0, imageView.bounds.width != textWidth {
+                    resetTextView(with: imageView.bounds.width / textWidth)
+                }
+            }
+            textTrashView.center.x = bounds.midX
+        }
         setupCropLayer()
     }
     
@@ -144,54 +169,48 @@ final class PhotoEditorContentView: UIView {
     
     internal func layout() {
         scrollView.frame = bounds
-        scrollView.maximumZoomScale = maximumZoomScale
+        scrollView.bouncesZoom = true
+        scrollView.maximumZoomScale = max(1, maximumZoomScale)
         scrollView.minimumZoomScale = 1.0
         scrollView.zoomScale = 1.0
         scrollView.contentInset = .zero
         imageView.frame = fitFrame
         scrollView.contentSize = imageView.bounds.size
+        scrollView.contentOffset = .zero
     }
     
     internal func updateSubviewFrame() {
         mirrorCropView.snp.remakeConstraints { make in
             make.edges.equalToSuperview()
         }
+        if !baseImageBounds.isEmpty {
+            canvas.originBounds = baseImageBounds
+            mosaic?.setDrawingBounds(baseImageBounds)
+        }
         canvas.frame = CGRect(origin: .zero, size: imageView.bounds.size)
+        canvas.setNeedsDisplay()
         mosaic?.frame = CGRect(origin: .zero, size: imageView.bounds.size)
         mosaic?.layoutSubviews()
     }
     
-    internal func updateView(with edit: PhotoEditingStack.Edit, completion: (() -> Void)? = nil) {
+    func restoreInitialEdit(_ edit: PhotoEditingStack.Edit) {
+        if let width = edit.drawingCanvasWidth, width > 0 {
+            baseImageBounds.size = CGSize(width: width, height: width * image.size.height / image.size.width)
+        }
+        restoreCrop(edit.cropData)
+        updateView(with: edit)
+        if let width = edit.textCanvasWidth, width > 0, width != imageView.bounds.width {
+            resetTextView(with: imageView.bounds.width / width)
+        }
+    }
+
+    func updateView(with edit: PhotoEditingStack.Edit) {
         updateSubviewFrame()
         canvas.updateView(with: edit)
         mosaic?.updateView(with: edit)
         updateTextView(with: edit)
-        
-        let group = DispatchGroup()
-        if !edit.brushData.isEmpty {
-            group.enter()
-            canvas.didDraw = { [weak self] in
-                self?.canvas.didDraw = nil
-                group.leave()
-            }
-        }
-        if !edit.mosaicData.isEmpty {
-            group.enter()
-            mosaic?.didDraw = { [weak self] in
-                self?.mosaic?.didDraw = nil
-                group.leave()
-            }
-        }
-        group.notify(queue: .main) { [weak self] in
-            guard let self = self else { completion?(); return }
-            if edit.cropData.didCropOrRotate && self.cropContext.lastCropData != edit.cropData {
-                self.cropContext.lastCropData = edit.cropData
-                self.layoutEndCrop(edit.isEdited)
-                self.updateSubviewFrame()
-            }
-            completion?()
-        }
     }
+
 }
 
 // MARK: - Target
@@ -211,10 +230,10 @@ extension PhotoEditorContentView: UIScrollViewDelegate {
     
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         guard !cropContext.isCrop else { return }
-        if !cropContext.didCrop {
+        if !cropContext.didCropOrRotate {
             imageView.center = centerOfContentSize
         } else {
-            let scale = scrollView.zoomScale / cropContext.lastCropData.zoomScale
+            let scale = scrollView.zoomScale / scrollView.minimumZoomScale
             let contentSize = cropContext.contentSize.multipliedBy(scale)
             let imageFrame = cropContext.imageViewFrame.multipliedBy(scale)
             
@@ -228,8 +247,10 @@ extension PhotoEditorContentView: UIScrollViewDelegate {
             let offsetY = (deltaHeight > 0 ? deltaHeight / 2 : 0) - topOffset
             let centerY = imageFrame.height / 2 + offsetY
             
+            if scrollView.contentSize != contentSize {
+                scrollView.contentSize = contentSize
+            }
             imageView.center = CGPoint(x: centerX, y: centerY)
-            scrollView.contentSize = contentSize
         }
     }
 }

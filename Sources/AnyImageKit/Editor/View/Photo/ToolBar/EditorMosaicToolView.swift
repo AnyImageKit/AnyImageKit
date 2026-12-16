@@ -32,13 +32,13 @@ final class EditorMosaicToolView: UIView {
     
     private let options: EditorPhotoOptionsInfo
     private var mosaicButtons: [UIButton] = []
-    private let spacing: CGFloat = 40
+    private let spacing: CGFloat = 12
     private let itemWidth: CGFloat = 22
     private let buttonWidth: CGFloat = 34
     
     init(frame: CGRect, options: EditorPhotoOptionsInfo) {
         self.options = options
-        self.currentIdx = options.defaultMosaicIndex
+        self.currentIdx = options.mosaicOptions.indices.contains(options.defaultMosaicIndex) ? options.defaultMosaicIndex : 0
         super.init(frame: frame)
         setupView()
     }
@@ -50,7 +50,7 @@ final class EditorMosaicToolView: UIView {
     private func setupView() {
         addSubview(undoButton)
         undoButton.snp.makeConstraints { maker in
-            maker.right.equalToSuperview().offset(-8)
+            maker.trailing.equalToSuperview().offset(-8)
             maker.centerY.equalToSuperview()
             maker.width.height.equalTo(buttonWidth)
         }
@@ -72,10 +72,10 @@ final class EditorMosaicToolView: UIView {
         stackView.axis = .horizontal
         stackView.distribution = .equalSpacing
         addSubview(stackView)
-        let width = itemWidth * CGFloat(mosaicButtons.count) + spacing * CGFloat(mosaicButtons.count - 1)
-        let offset = (UIScreen.main.bounds.width - width - 20 * 2 - 20) / 2
         stackView.snp.makeConstraints { maker in
-            maker.left.equalToSuperview().offset(offset)
+            maker.centerX.equalToSuperview()
+            maker.leading.greaterThanOrEqualTo(safeAreaLayoutGuide)
+            maker.trailing.lessThanOrEqualTo(undoButton.snp.leading)
             maker.centerY.equalToSuperview()
             maker.height.equalTo(buttonWidth)
         }
@@ -114,7 +114,7 @@ final class EditorMosaicToolView: UIView {
 extension EditorMosaicToolView {
     
     func setMosaicIdx(_ idx: Int) {
-        guard idx < mosaicButtons.count else { return }
+        guard mosaicButtons.indices.contains(idx) else { return }
         mosaicButtonTapped(mosaicButtons[idx])
     }
 }
@@ -123,6 +123,7 @@ extension EditorMosaicToolView {
 extension EditorMosaicToolView {
     
     private func updateState() {
+        guard options.mosaicOptions.indices.contains(currentIdx) else { return }
         let option = options.mosaicOptions[currentIdx]
         switch option {
         case .default:

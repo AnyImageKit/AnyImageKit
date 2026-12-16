@@ -45,7 +45,7 @@ final class EditorEditOptionsView: UIView {
         addSubview(stackView)
         stackView.snp.makeConstraints { maker in
             maker.top.bottom.equalToSuperview()
-            maker.left.equalToSuperview().inset(12)
+            maker.leading.equalToSuperview().inset(12)
         }
         buttons.forEach {
             $0.snp.makeConstraints { maker in
@@ -100,8 +100,14 @@ extension EditorEditOptionsView {
 // MARK: - Public function
 extension EditorEditOptionsView {
     
+    func disableMosaic() {
+        for button in buttons where options.toolOptions[button.tag] == .mosaic {
+            button.isEnabled = false
+        }
+    }
+
     public func selectFirstItemIfNeeded() {
-        if currentOption == nil && options.toolOptions.count == 1 && options.toolOptions.first! != .text {
+        if currentOption == nil && options.toolOptions.count == 1 && options.toolOptions.first! != .text, buttons.first?.isEnabled == true {
             buttonTapped(buttons.first!)
         }
     }

@@ -70,6 +70,10 @@ final class Mosaic: UIView {
         setMosaicCoverImage(0)
     }
     
+    func setDrawingBounds(_ bounds: CGRect) {
+        originBounds = bounds
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         if originBounds == .zero && bounds != .zero {
@@ -86,6 +90,7 @@ final class Mosaic: UIView {
 extension Mosaic {
     
     func setMosaicCoverImage(_ idx: Int) {
+        guard mosaicImage.indices.contains(idx) else { return }
         removeEmptyContent()
         if let lastContent = contentViews.last, lastContent.idx == idx {
             return
@@ -94,6 +99,7 @@ extension Mosaic {
     }
     
     func updateView(with edit: PhotoEditingStack.Edit) {
+        guard edit.mosaicData.allSatisfy({ mosaicImage.indices.contains($0.idx) }) else { return }
         let lastImageIdx = contentViews.last?.idx ?? 0
         var sameIdx = 0
         for i in 0..<edit.mosaicData.count {

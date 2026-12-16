@@ -61,7 +61,6 @@ final class InputTextViewController: AnyImageViewController {
         view.tintColor = options.theme[color: .primary]
         let color = options.textColors[data.colorIdx]
         view.textColor = data.isTextSelected ? color.subColor : color.color
-        view.frame = CGRect(x: hInset, y: 0, width: UIScreen.main.bounds.width-hInset*4, height: lineHeight+vInset*2) // 预设
         view.textContainerInset = UIEdgeInsets.zero
         view.textContainer.lineFragmentPadding = 0
         return view
@@ -83,7 +82,7 @@ final class InputTextViewController: AnyImageViewController {
     private let vInset: CGFloat = 8
     private let hInset: CGFloat = 12
     private var isBegin: Bool = true
-    private var containerSize: CGSize = .zero
+    private var containerWidth: CGFloat = 0
     
     init(context: PhotoEditorContext, data: TextData, coverImage: UIImage?) {
         self.context = context
@@ -111,14 +110,10 @@ final class InputTextViewController: AnyImageViewController {
     
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let newSize = view.frame.size
-        if containerSize != .zero, containerSize != newSize {
-            view.endEditing(true)
-            dismiss(animated: false, completion: nil)
-            return
-        }
-        containerSize = newSize
-        
+        let width = view.bounds.width
+        guard width > 0, width != containerWidth else { return }
+        containerWidth = width
+
         if isBegin {
             isBegin = false
             if !data.text.isEmpty {
@@ -127,6 +122,8 @@ final class InputTextViewController: AnyImageViewController {
                 updateShadow()
             }
             textView.becomeFirstResponder()
+        } else {
+            textViewDidChange(textView)
         }
     }
     
@@ -144,8 +141,7 @@ final class InputTextViewController: AnyImageViewController {
             maker.left.right.equalToSuperview()
             maker.centerY.equalToSuperview()
             if let image = coverImage {
-                let height = UIScreen.main.bounds.width * image.size.height / image.size.width
-                maker.height.equalTo(height)
+                maker.height.equalTo(coverImageView.snp.width).multipliedBy(image.size.height / image.size.width)
             } else {
                 maker.height.equalTo(0)
             }
@@ -155,16 +151,16 @@ final class InputTextViewController: AnyImageViewController {
         }
         cancelButton.snp.makeConstraints { maker in
             if #available(iOS 11.0, *) {
-                let topOffset = ScreenHelper.statusBarFrame.height <= 20 ? 20 : 10
+                let topOffset: CGFloat = 10
                 maker.top.equalTo(view.safeAreaLayoutGuide).offset(topOffset)
             } else {
                 maker.top.equalToSuperview().offset(30)
             }
-            maker.left.equalToSuperview().offset(15)
+            maker.leading.equalTo(view.safeAreaLayoutGuide).offset(15)
         }
         doneButton.snp.makeConstraints { maker in
             maker.centerY.equalTo(cancelButton)
-            maker.right.equalToSuperview().offset(-15)
+            maker.trailing.equalTo(view.safeAreaLayoutGuide).offset(-15)
         }
         layoutToolView()
         textCoverView.snp.makeConstraints { maker in
@@ -207,30 +203,10 @@ final class InputTextViewController: AnyImageViewController {
         return true
     }
     
-    override var shouldAutorotate: Bool {
-        return false
-    }
-    
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        switch ScreenHelper.interfaceOrientation {
-        case .portrait:
-            return .portrait
-        case .portraitUpsideDown:
-            return .portraitUpsideDown
-        case .landscapeLeft:
-            return .landscapeLeft
-        case .landscapeRight:
-            return .landscapeRight
-        case .unknown:
-            return .portrait
-        @unknown default:
-            return .portrait
-        }
-    }
-    
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
-        return ScreenHelper.interfaceOrientation
-    }
+    override var shouldAutorotate: Bool { true }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }
+
 }
 
 // MARK: - Target
@@ -402,7 +378,7 @@ extension InputTextViewController: EditorTextToolViewDelegate {
 extension InputTextViewController {
     
     private func addNotification() {
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardFrameChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
     }
     
@@ -411,8 +387,11 @@ extension InputTextViewController {
     }
     
     @objc private func keyboardFrameChanged(_ notification: Notification) {
-        guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-        let offset = UIScreen.main.bounds.height - frame.origin.y
+        guard let window = view.window,
+              let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let keyboardFrame = view.convert(frame, from: window.screen.coordinateSpace)
+        let overlap = view.bounds.intersection(keyboardFrame)
+        let offset = overlap.isNull ? 0 : overlap.height
         layoutToolView(buttonOffset: offset)
         view.layoutIfNeeded()
     }

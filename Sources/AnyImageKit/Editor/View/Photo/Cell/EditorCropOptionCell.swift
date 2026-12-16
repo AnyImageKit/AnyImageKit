@@ -15,6 +15,7 @@ final class EditorCropOptionCell: UICollectionViewCell {
     
     override var isSelected: Bool {
         didSet {
+            label.accessibilityTraits = isSelected ? [.staticText, .selected] : .staticText
             label.textColor = isSelected ? selectColor : .white
             setupLayer()
         }

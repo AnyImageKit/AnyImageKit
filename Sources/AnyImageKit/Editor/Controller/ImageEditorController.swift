@@ -64,7 +64,7 @@ open class ImageEditorController: AnyImageNavigationController {
     open override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let newSize = view.frame.size
-        if containerSize != .zero, containerSize != newSize {
+        if topViewController is VideoEditorController, containerSize != .zero, containerSize != newSize {
             view.endEditing(true)
             dismiss(animated: false, completion: nil)
             editorDelegate?.imageEditorDidCancel(self)
@@ -73,10 +73,11 @@ open class ImageEditorController: AnyImageNavigationController {
     }
     
     open override var shouldAutorotate: Bool {
-        return false
+        topViewController is PhotoEditorController
     }
     
     open override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        if topViewController is PhotoEditorController { return .all }
         switch ScreenHelper.interfaceOrientation {
         case .portrait:
             return .portrait
@@ -222,7 +223,7 @@ extension ImageEditorController: PhotoEditorControllerDelegate {
             let result = EditorResult(mediaURL: url, type: .photo, videoEditingInfo: nil, isEdited: isEdited)
             editorDelegate?.imageEditor(self, didFinishEditing: result)
         case .failure(let error):
-            _print(error.localizedDescription)
+            editor.showExportFailure(error)
         }
     }
 }

@@ -13,12 +13,14 @@ extension PhotoEditorContentView {
     
     /// 在子线程创建马赛克图片
     internal func setupMosaicView(completion: @escaping ((Bool) -> Void)) {
-        guard mosaic == nil else { completion(false); return }
+        guard mosaic == nil, !options.mosaicOptions.isEmpty else {
+            DispatchQueue.main.async { completion(false) }
+            return
+        }
         DispatchQueue.global().async { [weak self] in
-            guard let self = self else { completion(false); return }
-            guard let mosaicImage = self.createMosaicImage() else { completion(false); return }
+            let image = self?.createMosaicImage()
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { completion(false); return }
+                guard let self = self, let mosaicImage = image else { completion(false); return }
                 _print("Mosaic created")
                 self.mosaic = Mosaic(mosaicOptions: self.options.mosaicOptions,
                                      originalMosaicImage: mosaicImage)
@@ -46,8 +48,9 @@ extension PhotoEditorContentView {
     
     private func createMosaicImage() -> UIImage? {
         if !options.cacheIdentifier.isEmpty {
-            if let data = FileHelper.read(fileType: .jpeg, filename: options.cacheIdentifier) {
-                return UIImage(data: data)
+            if let data = FileHelper.read(fileType: .jpeg, filename: options.cacheIdentifier),
+               let cached = UIImage(data: data) {
+                return cached
             }
         }
         return image.mosaicImage(level: options.mosaicLevel)
