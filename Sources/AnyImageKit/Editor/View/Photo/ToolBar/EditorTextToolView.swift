@@ -18,7 +18,7 @@ final class EditorTextToolView: UIView {
     
     weak var delegate: EditorTextToolViewDelegate?
     
-    private var currentIdx: Int = 0
+    private var currentIdx: Int
     
     private lazy var textButton: UIButton = {
         let view = UIButton(type: .custom)
@@ -49,60 +49,28 @@ final class EditorTextToolView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
     
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        for (idx, colorButton) in colorButtons.enumerated() {
-            let scale: CGFloat = idx == currentIdx ? 1.25 : 1.0
-            colorButton.colorView.transform = CGAffineTransform(scaleX: scale, y: scale)
-            
-            let colorButtonRight = 56 + CGFloat(idx) * spacing + CGFloat(idx + 1) * itemWidth
-            colorButton.isHidden = colorButtonRight > (bounds.width - 20)
-        }
-    }
-    
     private func setupView() {
         addSubview(textButton)
-        setupColorView()
-        
         textButton.snp.makeConstraints { maker in
-            maker.left.equalToSuperview().offset(12)
+            maker.leading.equalToSuperview().offset(12)
             maker.centerY.equalToSuperview()
             maker.width.height.equalTo(buttonWidth)
         }
-        
         options.theme.buttonConfiguration[.textSwitch]?.configuration(textButton)
+
+        colorButtons = colorOptions.enumerated().map { createColorView($0.element, idx: $0.offset) }
+        installOptionStrip(colorButtons, spacing: spacing, width: buttonWidth, after: textButton)
+        updateSelection()
     }
-    
-    private func setupColorView() {
-        for (idx, color) in colorOptions.enumerated() {
-            colorButtons.append(createColorView(color, idx: idx))
-        }
-        let stackView = UIStackView(arrangedSubviews: colorButtons)
-        stackView.spacing = spacing
-        stackView.axis = .horizontal
-        stackView.distribution = .fillEqually
-        addSubview(stackView)
-        stackView.snp.makeConstraints { maker in
-            maker.left.equalTo(textButton.snp.right).offset(12)
-            maker.centerY.equalToSuperview()
-            maker.height.equalTo(buttonWidth)
-            if UIDevice.current.userInterfaceIdiom == .phone && colorOptions.count >= 5 {
-                maker.right.equalToSuperview().offset(-20)
-            }
-        }
-        
-        if !(UIDevice.current.userInterfaceIdiom == .phone && colorOptions.count >= 5) {
-            for button in colorButtons {
-                button.snp.makeConstraints { maker in
-                    maker.width.height.equalTo(buttonWidth)
-                }
-            }
+
+    private func updateSelection() {
+        for button in colorButtons {
+            button.setColorSelected(button.tag == currentIdx)
         }
     }
-    
+
     private func createColorView(_ color: EditorTextColor, idx: Int) -> ColorButton {
         let view = ColorButton(tag: idx, size: itemWidth, color: color.color, borderWidth: 2, borderColor: UIColor.white)
-        view.isHidden = true
         view.addTarget(self, action: #selector(colorButtonTapped(_:)), for: .touchUpInside)
         options.theme.buttonConfiguration[.textColor(color)]?.configuration(view.colorView)
         return view
@@ -120,7 +88,7 @@ extension EditorTextToolView {
     @objc private func colorButtonTapped(_ sender: UIButton) {
         if currentIdx != sender.tag {
             currentIdx = sender.tag
-            layoutSubviews()
+            updateSelection()
             delegate?.textToolView(self, colorDidChange: sender.tag)
         }
     }

@@ -88,6 +88,7 @@ final class PhotoEditorContentView: UIView {
         return view
     }()
     /// 文本视图
+    var textLayoutChanged: (() -> Void)?
     internal var textImageViews: [TextImageView] = []
     /// 文本删除视图
     private(set) lazy var textTrashView: TextTrashView = {
@@ -190,7 +191,8 @@ final class PhotoEditorContentView: UIView {
         canvas.frame = CGRect(origin: .zero, size: imageView.bounds.size)
         canvas.setNeedsDisplay()
         mosaic?.frame = CGRect(origin: .zero, size: imageView.bounds.size)
-        mosaic?.layoutSubviews()
+        mosaic?.setNeedsLayout()
+        mosaic?.layoutIfNeeded()
     }
     
     func restoreInitialEdit(_ edit: PhotoEditingStack.Edit) {

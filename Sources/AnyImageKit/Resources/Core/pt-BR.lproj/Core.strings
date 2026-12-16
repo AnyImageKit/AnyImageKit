@@ -27,6 +27,7 @@
 "LOADING" = "Carregando";
 "RELOAD" = "Recarregar";
 
+"REDO" = "Refazer";
 "UNDO" = "Desfazer";
 "PLAY" = "Reproduzir";
 "PAUSE" = "Pausar";

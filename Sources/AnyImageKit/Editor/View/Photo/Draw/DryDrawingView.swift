@@ -76,7 +76,7 @@ extension DryDrawingView {
     private func draw(_ touches: Set<UITouch>, finish: Bool) {
         defer {
             if finish {
-                if step >= 3 {
+                if didCallBegin {
                     didFinishDraw(path: bezierPath)
                 }
                 step = 0

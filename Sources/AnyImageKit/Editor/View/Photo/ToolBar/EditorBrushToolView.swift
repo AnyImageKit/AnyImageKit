@@ -12,7 +12,6 @@ protocol EditorBrushToolViewDelegate: AnyObject {
     
     func brushToolView(_ brushToolView: EditorBrushToolView, colorDidChange color: UIColor)
     
-    func brushToolViewUndoButtonTapped(_ brushToolView: EditorBrushToolView)
 }
 
 final class EditorBrushToolView: UIView {
@@ -20,15 +19,6 @@ final class EditorBrushToolView: UIView {
     weak var delegate: EditorBrushToolViewDelegate?
     
     private(set) var currentIdx: Int
-    
-    private(set) lazy var undoButton: UIButton = {
-        let view = UIButton(type: .custom)
-        view.isEnabled = false
-        view.setImage(options.theme[icon: .photoToolUndo], for: .normal)
-        view.addTarget(self, action: #selector(undoButtonTapped(_:)), for: .touchUpInside)
-        view.accessibilityLabel = options.theme[string: .undo]
-        return view
-    }()
     
     private let options: EditorPhotoOptionsInfo
     private let colorOptions: [EditorBrushColorOption]
@@ -49,70 +39,32 @@ final class EditorBrushToolView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
     
-    override func layoutSubviews() {
-        super.layoutSubviews()
+    private func updateSelection() {
         for (idx, colorView) in colorButtons.enumerated() {
             let scale: CGFloat = idx == currentIdx ? 1.25 : 1.0
             if let button = colorView as? ColorButton {
-                button.colorView.transform = CGAffineTransform(scaleX: scale, y: scale)
-                button.isSelected = idx == currentIdx
+                button.setColorSelected(idx == currentIdx)
             }
             if #available(iOS 14.0, *) {
                 if let colorWell = colorView as? ColorWell {
                     colorWell.transform = CGAffineTransform(scaleX: scale, y: scale)
                 }
             }
-            
-            let colorViewRight = CGFloat(idx) * spacing + CGFloat(idx + 1) * itemWidth
-            colorView.isHidden = colorViewRight > (bounds.width - itemWidth)
         }
     }
     
     private func setupView() {
-        addSubview(undoButton)
-        setupColorView()
-        
-        undoButton.snp.makeConstraints { maker in
-            maker.right.equalToSuperview().offset(-8)
-            maker.centerY.equalToSuperview()
-            maker.width.height.equalTo(buttonWidth)
-        }
-        
-        options.theme.buttonConfiguration[.undo]?.configuration(undoButton)
-    }
-    
-    private func setupColorView() {
         for (idx, option) in colorOptions.enumerated() {
             colorButtons.append(createColorButton(by: option, idx: idx))
         }
-        let stackView = UIStackView(arrangedSubviews: colorButtons)
-        stackView.spacing = spacing
-        stackView.axis = .horizontal
-        stackView.distribution = .fillEqually
-        addSubview(stackView)
-        stackView.snp.makeConstraints { maker in
-            maker.left.equalToSuperview().offset(12)
-            maker.centerY.equalToSuperview()
-            maker.height.equalTo(buttonWidth)
-            if UIDevice.current.userInterfaceIdiom == .phone && colorOptions.count >= 5 {
-                maker.right.equalTo(undoButton.snp.left).offset(-20)
-            }
-        }
-        
-        if !(UIDevice.current.userInterfaceIdiom == .phone && colorOptions.count >= 5) {
-            for button in colorButtons {
-                button.snp.makeConstraints { maker in
-                    maker.width.height.equalTo(buttonWidth)
-                }
-            }
-        }
+        installOptionStrip(colorButtons, spacing: spacing, width: buttonWidth)
+        updateSelection()
     }
-    
+
     private func createColorButton(by option: EditorBrushColorOption, idx: Int) -> UIControl {
         switch option {
         case .custom(let color):
             let button = ColorButton(tag: idx, size: itemWidth, color: color, borderWidth: 2, borderColor: UIColor.white)
-            button.isHidden = true
             button.addTarget(self, action: #selector(colorButtonTapped(_:)), for: .touchUpInside)
             options.theme.buttonConfiguration[.brush(option)]?.configuration(button.colorView)
             return button
@@ -128,7 +80,6 @@ final class EditorBrushToolView: UIView {
                 return colorWell
             } else {
                 let button = ColorButton(tag: idx, size: itemWidth, color: color, borderWidth: 2, borderColor: UIColor.white)
-                button.isHidden = true
                 button.addTarget(self, action: #selector(colorButtonTapped(_:)), for: .touchUpInside)
                 options.theme.buttonConfiguration[.brush(option)]?.configuration(button.colorView)
                 return button
@@ -140,14 +91,10 @@ final class EditorBrushToolView: UIView {
 // MARK: - Target
 extension EditorBrushToolView {
     
-    @objc private func undoButtonTapped(_ sender: UIButton) {
-        delegate?.brushToolViewUndoButtonTapped(self)
-    }
-    
     @objc private func colorButtonTapped(_ sender: UIButton) {
         if currentIdx != sender.tag {
             currentIdx = sender.tag
-            layoutSubviews()
+            updateSelection()
         }
         delegate?.brushToolView(self, colorDidChange: colorOptions[currentIdx].color)
     }
@@ -156,7 +103,7 @@ extension EditorBrushToolView {
     @objc private func colorWellTapped(_ sender: ColorWell) {
         if currentIdx != sender.tag {
             currentIdx = sender.tag
-            layoutSubviews()
+            updateSelection()
         }
         delegate?.brushToolView(self, colorDidChange: sender.selectedColor ?? .white)
     }

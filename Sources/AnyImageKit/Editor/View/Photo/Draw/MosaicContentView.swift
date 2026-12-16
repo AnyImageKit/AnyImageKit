@@ -22,11 +22,7 @@ final class MosaicContentView: DryDrawingView {
     let idx: Int
     
     private(set) var brush = Brush()
-    private(set) var drawnPaths: [DrawnPath] = [] {
-        didSet {
-            updateMask()
-        }
-    }
+    var drawnPaths: [DrawnPath] { maskLayer.drawnPaths }
     
     private lazy var imageView: UIImageView = {
         let view = UIImageView(frame: .zero)
@@ -39,7 +35,6 @@ final class MosaicContentView: DryDrawingView {
         layer.scale = { [weak self] in
             return self?.scale ?? 1.0
         }
-        layer.drawsAsynchronously = true
         return layer
     }()
     
@@ -58,7 +53,7 @@ final class MosaicContentView: DryDrawingView {
         delegate?.mosaicDidBeginDraw()
         brush.lineWidth = dataSource?.mosaicGetLineWidth() ?? 15.0
         let drawnPath = DrawnPath(brush: brush, scale: scale, path: path)
-        drawnPaths.append(drawnPath)
+        maskLayer.drawnPaths.append(drawnPath)
     }
     
     override func panning(path: UIBezierPath) {
@@ -66,14 +61,19 @@ final class MosaicContentView: DryDrawingView {
     }
     
     override func didFinishDraw(path: UIBezierPath) {
-        delegate?.mosaicDidEndDraw()
+        if let stroke = drawnPaths.last { delegate?.mosaicDidEndDraw(stroke, index: idx) }
         updateMask()
     }
     
     override func layoutSublayers(of layer: CALayer) {
         super.layoutSublayers(of: layer)
+        // The mask is a standalone CALayer. Keep it in lockstep with the image
+        // instead of letting Core Animation interpolate its position and bounds.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         maskLayer.frame = bounds
         maskLayer.contentsScale = traitCollection.displayScale
+        CATransaction.commit()
     }
     
     override func layoutSubviews() {
@@ -82,7 +82,7 @@ final class MosaicContentView: DryDrawingView {
     }
     
     func updateMask() {
-        maskLayer.drawnPaths = drawnPaths
+        maskLayer.setNeedsDisplay()
     }
 }
 
@@ -90,7 +90,7 @@ final class MosaicContentView: DryDrawingView {
 extension MosaicContentView {
     
     func setDrawn(paths: [DrawnPath]) {
-        drawnPaths = paths
+        maskLayer.drawnPaths = paths
     }
 }
 

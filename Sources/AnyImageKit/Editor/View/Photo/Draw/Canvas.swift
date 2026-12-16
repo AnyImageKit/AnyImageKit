@@ -11,7 +11,7 @@ import UIKit
 protocol CanvasDelegate: AnyObject {
     
     func canvasDidBeginDraw()
-    func canvasDidEndDraw()
+    func canvasDidEndDraw(_ path: DrawnPath)
 }
 
 protocol CanvasDataSource: AnyObject {
@@ -42,7 +42,7 @@ final class Canvas: DryDrawingView {
     }
     
     override func didFinishDraw(path: UIBezierPath) {
-        delegate?.canvasDidEndDraw()
+        if let stroke = drawnPaths.last { delegate?.canvasDidEndDraw(stroke) }
         setNeedsDisplay()
     }
     

@@ -12,7 +12,6 @@ protocol EditorMosaicToolViewDelegate: AnyObject {
     
     func mosaicToolView(_ mosaicToolView: EditorMosaicToolView, mosaicDidChange idx: Int)
     
-    func mosaicToolViewUndoButtonTapped(_ mosaicToolView: EditorMosaicToolView)
 }
 
 final class EditorMosaicToolView: UIView {
@@ -20,15 +19,6 @@ final class EditorMosaicToolView: UIView {
     weak var delegate: EditorMosaicToolViewDelegate?
     
     private(set) var currentIdx: Int = 0
-    
-    private(set) lazy var undoButton: UIButton = {
-        let view = UIButton(type: .custom)
-        view.isEnabled = false
-        view.setImage(options.theme[icon: .photoToolUndo], for: .normal)
-        view.accessibilityLabel = options.theme[string: .undo]
-        view.addTarget(self, action: #selector(undoButtonTapped(_:)), for: .touchUpInside)
-        return view
-    }()
     
     private let options: EditorPhotoOptionsInfo
     private var mosaicButtons: [UIButton] = []
@@ -48,45 +38,14 @@ final class EditorMosaicToolView: UIView {
     }
     
     private func setupView() {
-        addSubview(undoButton)
-        undoButton.snp.makeConstraints { maker in
-            maker.trailing.equalToSuperview().offset(-8)
-            maker.centerY.equalToSuperview()
-            maker.width.height.equalTo(buttonWidth)
-        }
-        
-        setupMosaicView()
-        updateState()
-        
-        options.theme.buttonConfiguration[.undo]?.configuration(undoButton)
-    }
-    
-    private func setupMosaicView() {
         for (idx, option) in options.mosaicOptions.enumerated() {
             mosaicButtons.append(createMosaicButton(option, idx: idx))
         }
         
-        let stackView = UIStackView(arrangedSubviews: mosaicButtons)
-        stackView.isHidden = options.mosaicOptions.count <= 1
-        stackView.spacing = spacing
-        stackView.axis = .horizontal
-        stackView.distribution = .equalSpacing
-        addSubview(stackView)
-        stackView.snp.makeConstraints { maker in
-            maker.centerX.equalToSuperview()
-            maker.leading.greaterThanOrEqualTo(safeAreaLayoutGuide)
-            maker.trailing.lessThanOrEqualTo(undoButton.snp.leading)
-            maker.centerY.equalToSuperview()
-            maker.height.equalTo(buttonWidth)
-        }
-        
-        for button in mosaicButtons {
-            button.snp.makeConstraints { maker in
-                maker.width.height.equalTo(buttonWidth)
-            }
-        }
+        installOptionStrip(mosaicButtons, spacing: spacing, width: buttonWidth)
+        updateState()
     }
-    
+
     private func createMosaicButton(_ option: EditorMosaicOption, idx: Int) -> UIButton {
         let image: UIImage?
         switch option {
@@ -152,7 +111,4 @@ extension EditorMosaicToolView {
         updateState()
     }
     
-    @objc private func undoButtonTapped(_ sender: UIButton) {
-        delegate?.mosaicToolViewUndoButtonTapped(self)
-    }
 }

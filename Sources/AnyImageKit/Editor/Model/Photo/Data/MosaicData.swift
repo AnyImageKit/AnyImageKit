@@ -11,7 +11,7 @@ import UIKit
 struct MosaicData: Codable, Equatable {
     
     let idx: Int
-    let drawnPaths: [DrawnPath]
+    var drawnPaths: [DrawnPath]
     
     init(idx: Int,
          drawnPaths: [DrawnPath]) {

@@ -29,20 +29,23 @@ final class PhotoEditorController: AnyImageViewController {
     }()
     private lazy var toolView: EditorToolView = {
         let view = EditorToolView(frame: self.view.bounds, context: context)
-        view.brushToolView.undoButton.isEnabled = stack.edit.canvasCanUndo
-        view.mosaicToolView.undoButton.isEnabled = stack.edit.mosaicCanUndo
         view.cropToolView.currentOption = stack.edit.cropData.resolvedOption(in: options.cropOptions)
         return view
     }()
-    private lazy var backButton: UIButton = {
-        let view = UIButton(type: .custom)
-        view.contentEdgeInsets = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
-        view.setImage(options.theme[icon: .returnBackButton], for: .normal)
-        view.addTarget(self, action: #selector(backButtonTapped(_:)), for: .touchUpInside)
-        view.accessibilityLabel = options.theme[string: .back]
-        return view
-    }()
-    
+    private var hasPendingEdit = false {
+        didSet { refreshControls() }
+    }
+
+    private func refreshControls() {
+        let ready = mosaicState != .loading && !hasPendingEdit
+        toolView.setHistory(undo: ready && stack.canUndo, redo: ready && stack.canRedo, hidden: hasPendingEdit)
+        toolView.doneButton.isEnabled = ready
+    }
+
+    private func rememberWidths() {
+        stack.setCanvasWidths(drawing: contentView.baseImageBounds.width, text: contentView.imageView.bounds.width)
+    }
+
     private enum MosaicState { case loading, ready, failed }
     private var mosaicState: MosaicState = .loading
     private var image = UIImage()
@@ -54,17 +57,18 @@ final class PhotoEditorController: AnyImageViewController {
     private var lastOperationTime: TimeInterval = 0
     
     private lazy var stack: PhotoEditingStack = {
-        let stack = PhotoEditingStack(identifier: options.cacheIdentifier)
+        let stack = PhotoEditingStack(identifier: options.cacheIdentifier, session: options.session ?? .init())
         stack.delegate = self
         return stack
     }()
     
-    init(photo resource: EditorPhotoResource, options: EditorPhotoOptionsInfo, delegate: PhotoEditorControllerDelegate) {
+    init(photo resource: EditorPhotoResource, placeholderImage: UIImage? = nil, options: EditorPhotoOptionsInfo, delegate: PhotoEditorControllerDelegate) {
         self.resource = resource
         self.options = options
         self.context = .init(options: options)
         self.delegate = delegate
         super.init(nibName: nil, bundle: nil)
+        placeholderImageView.image = placeholderImage
     }
     
     required init?(coder: NSCoder) {
@@ -74,6 +78,12 @@ final class PhotoEditorController: AnyImageViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         bindAction()
+        view.backgroundColor = .black
+        view.addSubview(placeholderImageView)
+        placeholderImageView.snp.makeConstraints { $0.edges.equalToSuperview() }
+        if let placeholder = placeholderImageView.image {
+            setPlaceholderImage(placeholder)
+        }
         loadData()
         navigationController?.navigationBar.isHidden = true
     }
@@ -91,7 +101,10 @@ final class PhotoEditorController: AnyImageViewController {
                 switch result {
                 case .success(let image):
                     self.image = image
-                    self.setupView()
+                    UIView.performWithoutAnimation {
+                        self.setupView()
+                        self.view.layoutIfNeeded()
+                    }
                     self.setupMosaicView()
                 case .failure(let error):
                     if error == .cannotFindInLocal {
@@ -106,11 +119,9 @@ final class PhotoEditorController: AnyImageViewController {
     }
     
     private func setupView() {
-        view.backgroundColor = .black
-        view.addSubview(contentView)
-        view.addSubview(toolView)
-        view.addSubview(backButton)
-        view.addSubview(placeholderImageView)
+        view.insertSubview(contentView, belowSubview: placeholderImageView)
+        view.insertSubview(toolView, belowSubview: placeholderImageView)
+        refreshControls()
         
         contentView.snp.makeConstraints { (maker) in
             maker.edges.equalToSuperview()
@@ -118,26 +129,20 @@ final class PhotoEditorController: AnyImageViewController {
         toolView.snp.makeConstraints { (maker) in
             maker.edges.equalToSuperview()
         }
-        backButton.snp.makeConstraints { maker in
-            if #available(iOS 11.0, *) {
-                let topOffset: CGFloat = 10
-                maker.top.equalTo(view.safeAreaLayoutGuide).offset(topOffset)
-            } else {
-                maker.top.equalToSuperview().offset(30)
-            }
-            maker.leading.equalTo(view.safeAreaLayoutGuide).offset(10)
-            maker.width.height.equalTo(50)
-        }
-        placeholderImageView.snp.makeConstraints { maker in
-            maker.edges.equalToSuperview()
-        }
-        
-        contentView.isHidden = !stack.edit.mosaicData.isEmpty
-        if let data = stack.edit.outputImageData, let image = UIImage(data: data) {
+        if placeholderImageView.image == nil, let data = stack.edit.outputImageData, let image = UIImage(data: data) {
             setPlaceholderImage(image)
         }
-        
-        options.theme.buttonConfiguration[.back]?.configuration(backButton)
+        contentView.isHidden = !placeholderImageView.isHidden || !stack.edit.mosaicData.isEmpty
+        if !contentView.isHidden {
+            restoreDraft()
+        }
+    }
+
+    private func restoreDraft() {
+        contentView.restoreInitialEdit(stack.edit)
+        // Keep the saved coordinate space until the draft has been scaled to this viewport.
+        rememberWidths()
+        contentView.textLayoutChanged = { [weak self] in self?.rememberWidths() }
     }
     
     private func setupMosaicView() {
@@ -158,13 +163,17 @@ final class PhotoEditorController: AnyImageViewController {
                 return
             }
             self.contentView.layoutIfNeeded()
-            self.contentView.restoreInitialEdit(self.stack.edit)
+            if self.contentView.isHidden {
+                self.restoreDraft()
+            }
             self.stack.originImage = self.image
             self.stack.originImageViewBounds = self.contentView.baseImageBounds
             let tool = self.toolView.mosaicToolView
             tool.setMosaicIdx(self.stack.edit.mosaicData.last?.idx ?? tool.currentIdx)
             self.contentView.isHidden = false
             self.placeholderImageView.isHidden = true
+            self.placeholderImageView.image = nil
+            self.refreshControls()
             self.toolView.selectFirstItemIfNeeded()
         }
     }
@@ -176,7 +185,6 @@ final class PhotoEditorController: AnyImageViewController {
     }
 
     private func setPlaceholderImage(_ image: UIImage) {
-        contentView.isHidden = true
         placeholderImageView.image = image
         placeholderImageView.isHidden = false
         placeholderImageView.contentMode = .scaleAspectFit
@@ -185,15 +193,6 @@ final class PhotoEditorController: AnyImageViewController {
     
     override var prefersStatusBarHidden: Bool {
         return true
-    }
-}
-
-// MARK: - Target
-extension PhotoEditorController {
-    
-    /// 返回按钮
-    @objc private func backButtonTapped(_ sender: UIButton) {
-        context.action(.back)
     }
 }
 
@@ -209,16 +208,9 @@ extension PhotoEditorController {
         return stack.output()
     }
     
-    /// 存储编辑记录
-    private func saveEditPath() {
-        if options.cacheIdentifier.isEmpty { return }
-        stack.save()
-    }
-    
     private func setTool(hidden: Bool, animated: Bool = true) {
         UIView.animate(withDuration: animated ? 0.25 : 0) {
             self.toolView.alpha = hidden ? 0 : 1
-            self.backButton.alpha = hidden ? 0 : 1
         }
     }
 }
@@ -228,7 +220,7 @@ extension PhotoEditorController {
     
     /// 准备开始裁剪
     private func willBeginCrop() {
-        backButton.isHidden = true
+        hasPendingEdit = true
         contentView.scrollView.isScrollEnabled = true
         contentView.cropLayerLeave.isHidden = true
         contentView.deactivateAllTextView()
@@ -246,6 +238,7 @@ extension PhotoEditorController {
         contentView.mosaic?.isHidden = false
         contentView.updateTextFrameWhenCropEnd()
         contentView.imageView.image = contentView.image
+        hasPendingEdit = false
     }
 }
 
@@ -256,7 +249,7 @@ extension PhotoEditorController {
     private func openInputController(_ data: TextData? = nil) {
         let textData: TextData
         if let obj = data {
-            textData = obj
+            textData = obj.snapshot()
         } else {
             textData = TextData()
             textData.isTextSelected = options.isTextSelected
@@ -276,7 +269,7 @@ extension PhotoEditorController {
     
     /// 准备开始输入文本
     private func willBeginInput() {
-        backButton.isHidden = true
+        hasPendingEdit = true
         toolView.topCoverView.isHidden = true
         toolView.bottomCoverView.isHidden = true
         toolView.doneButton.isHidden = true
@@ -286,7 +279,7 @@ extension PhotoEditorController {
     
     /// 已经结束输入文本
     private func didEndInputting() {
-        backButton.isHidden = false
+        hasPendingEdit = false
         toolView.topCoverView.isHidden = false
         toolView.bottomCoverView.isHidden = false
         toolView.doneButton.isHidden = false
@@ -322,39 +315,54 @@ extension PhotoEditorController {
             delegate?.photoEditorDidCancel(self)
             trackObserver?.track(event: .editorBack, userInfo: [.page: AnyImagePage.editorPhoto])
         case .done:
-            guard mosaicState != .loading else { return false }
+            guard mosaicState != .loading, !hasPendingEdit else { return false }
             guard let image = getResultImage() else {
                 showAlert(message: AnyImageError.exportFailed.localizedDescription, stringConfig: options.theme)
                 return false
             }
             contentView.deactivateAllTextView()
+            contentView.isHidden = true
             setPlaceholderImage(image)
-            stack.setOutputImage(image, textCanvasWidth: contentView.imageView.bounds.width)
-            saveEditPath()
+            if !options.cacheIdentifier.isEmpty {
+                stack.setOutputImage(image, textCanvasWidth: contentView.imageView.bounds.width)
+                stack.save()
+            }
             delegate?.photoEditor(self, didFinishEditing: image, isEdited: stack.edit.isEdited)
             trackObserver?.track(event: .editorDone, userInfo: [.page: AnyImagePage.editorPhoto])
         case .toolOptionChanged(let option):
+            guard !hasPendingEdit, mosaicState != .loading else { return false }
             if option == .mosaic, mosaicState != .ready { return false }
             context.toolOption = option
             toolOptionsDidChanged(option: option)
         case .brushBeginDraw, .mosaicBeginDraw:
+            hasPendingEdit = true
             setTool(hidden: true)
-        case .brushUndo:
-            stack.canvasUndo()
-            trackObserver?.track(event: .editorPhotoBrushUndo, userInfo: [:])
+        case .undo, .redo:
+            guard mosaicState != .loading, !hasPendingEdit else { return false }
+            if case .undo = action {
+                let brushCount = stack.edit.brushData.count
+                let mosaicStroke = stack.edit.mosaicData.last?.drawnPaths.last?.uuid
+                stack.undo()
+                if brushCount != stack.edit.brushData.count {
+                    trackObserver?.track(event: .editorPhotoBrushUndo, userInfo: [:])
+                } else if mosaicStroke != stack.edit.mosaicData.last?.drawnPaths.last?.uuid {
+                    trackObserver?.track(event: .editorPhotoMosaicUndo, userInfo: [:])
+                }
+            } else {
+                stack.redo()
+            }
         case .brushChangeColor(let color):
             contentView.canvas.setBrush(color: color)
-        case .brushFinishDraw(let dataList):
+        case .brushFinishDraw(let stroke):
+            stack.appendBrushStroke(stroke)
+            hasPendingEdit = false
             setTool(hidden: false)
-            stack.setBrushData(dataList)
-        case .mosaicUndo:
-            stack.mosaicUndo()
-            trackObserver?.track(event: .editorPhotoMosaicUndo, userInfo: [:])
         case .mosaicChangeImage(let idx):
             contentView.mosaic?.setMosaicCoverImage(idx)
-        case .mosaicFinishDraw(let dataList):
+        case .mosaicFinishDraw(let index, let stroke):
+            stack.appendMosaicStroke(stroke, index: index)
+            hasPendingEdit = false
             setTool(hidden: false)
-            stack.setMosaicData(dataList)
         case .cropUpdateOption(let option):
             contentView.setCrop(option)
         case .cropRotate:
@@ -369,14 +377,12 @@ extension PhotoEditorController {
                 context.action(.back)
                 return true
             }
-            backButton.isHidden = false
             toolView.cropToolView.currentOption = stack.edit.cropData.resolvedOption(in: options.cropOptions)
             contentView.cropCancel { [weak self] (_) in
                 self?.didEndCropping()
             }
         case .cropDone:
             trackObserver?.track(event: .editorPhotoCropDone, userInfo: [:])
-            backButton.isHidden = false
             contentView.cropDone { [weak self] (_) in
                 guard let self = self else { return }
                 self.didEndCropping()
@@ -388,25 +394,39 @@ extension PhotoEditorController {
             stack.setCropData(data)
         case .textWillBeginEdit(let data):
             openInputController(data)
-        case .textBringToFront(let data):
-            stack.moveTextDataToTop(data)
-        case .textWillBeginMove(_):
+        case .textWillBeginMove(let data):
+            stack.beginMoving(data)
+            hasPendingEdit = true
             setTool(hidden: true)
-        case .textDidFinishMove(let data, let delete):
-            stack.updateTextData(data)
+        case .textCancelMove:
+            hasPendingEdit = false
+            stack.cancelMoving()
             setTool(hidden: false)
-            if delete {
-                stack.removeTextData(data)
-            }
+        case .textDidFinishMove(let data, let delete):
+            hasPendingEdit = false
+            stack.addTextData(data, delete: delete)
+            setTool(hidden: false)
         case .textCancel:
             didEndInputting()
             contentView.restoreHiddenTextView()
         case .textDone(let data):
             didEndInputting()
-            contentView.removeHiddenTextView()
-            if !data.text.isEmpty {
-                stack.addTextData(data)
+            let original = stack.edit.textData.first { $0.id == data.id }
+            if let old = original,
+               old.text == data.text, old.colorIdx == data.colorIdx, old.isTextSelected == data.isTextSelected {
+                contentView.restoreHiddenTextView()
+                return true
             }
+            if !data.text.isEmpty {
+                contentView.prepareText(data)
+                if let old = original {
+                    data.frame.origin = CGPoint(x: old.frame.midX - data.frame.width / 2,
+                                                y: old.frame.midY - data.frame.height / 2)
+                    data.point = old.point
+                    data.rotation = old.rotation
+                }
+            }
+            stack.addTextData(data, delete: data.text.isEmpty)
         }
         return true
     }
@@ -439,8 +459,14 @@ extension PhotoEditorController {
 extension PhotoEditorController: PhotoEditingStackDelegate {
     
     func editingStack(_ stack: PhotoEditingStack, needUpdatePreview edit: PhotoEditingStack.Edit) {
-        toolView.brushToolView.undoButton.isEnabled = edit.canvasCanUndo
-        toolView.mosaicToolView.undoButton.isEnabled = edit.mosaicCanUndo
+        refreshControls()
+        // Crop confirmation already animates the viewport to the committed state.
+        guard !hasPendingEdit else { return }
+        if edit.cropData != contentView.cropContext.lastCropData {
+            contentView.restoreInitialEdit(edit)
+            rememberWidths()
+            return
+        }
         contentView.updateView(with: edit)
     }
 }

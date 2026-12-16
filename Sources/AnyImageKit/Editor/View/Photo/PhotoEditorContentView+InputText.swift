@@ -13,13 +13,7 @@ extension PhotoEditorContentView {
     
     @discardableResult
     func addText(data: TextData, add: Bool = true) -> TextImageView {
-        if data.frame.isEmpty {
-            calculateTextFrame(data: data)
-            if cropContext.rotateState != .portrait {
-                data.rotation = cropContext.rotateState.toPortraitAngle
-            }
-        }
-        
+        prepareText(data)
         let textView = TextImageView(data: data)
         textView.transform = textView.calculateTransform()
         if add {
@@ -28,6 +22,15 @@ extension PhotoEditorContentView {
             addTextGestureRecognizer(textView)
         }
         return textView
+    }
+
+    func prepareText(_ data: TextData) {
+        if data.frame.isEmpty {
+            calculateTextFrame(data: data)
+            if cropContext.rotateState != .portrait {
+                data.rotation = cropContext.rotateState.toPortraitAngle
+            }
+        }
     }
     
     /// 裁剪结束时更新UI
@@ -40,6 +43,7 @@ extension PhotoEditorContentView {
     
     /// 更新UI
     func resetTextView(with scale: CGFloat) {
+        defer { textLayoutChanged?() }
         var newTextImageViews: [TextImageView] = []
         for textView in textImageViews {
             let originPoint = textView.data.point
@@ -86,17 +90,6 @@ extension PhotoEditorContentView {
         }
     }
     
-    /// 删除隐藏的TextView
-    func removeHiddenTextView() {
-        for (idx, textView) in textImageViews.enumerated() {
-            if textView.isHidden {
-                textView.removeFromSuperview()
-                textImageViews.remove(at: idx)
-                context.action(.textDidFinishMove(data: textView.data, delete: true))
-            }
-        }
-    }
-    
     /// 删除所有TextView
     func removeAllTextView() {
         textImageViews.forEach { $0.removeFromSuperview() }
@@ -119,27 +112,10 @@ extension PhotoEditorContentView {
     }
     
     func updateTextView(with edit: PhotoEditingStack.Edit) {
-        let textData = textImageViews.map { $0.data }
-        if textData == edit.textData {
-            return
-        } else if textData.count < edit.textData.count {
-            if textData == Array(edit.textData[0..<textImageViews.count]) {
-                for i in textData.count..<edit.textData.count {
-                    addText(data: edit.textData[i])
-                }
-            }
-        } else {
-            if edit.textData == Array(textData[0..<edit.textData.count]) {
-                for _ in edit.textData.count..<textData.count {
-                    let textView = textImageViews.removeLast()
-                    textView.removeFromSuperview()
-                }
-            }
-        }
-        if textData != edit.textData { // Just in case
-            removeAllTextView()
-            edit.textData.forEach { addText(data: $0) }
-        }
+        guard textImageViews.count != edit.textData.count ||
+                zip(textImageViews, edit.textData).contains(where: { $0.data !== $1 }) else { return }
+        removeAllTextView()
+        edit.textData.forEach { addText(data: $0) }
     }
 }
 
@@ -197,32 +173,34 @@ extension PhotoEditorContentView {
     
     /// 允许开始响应手势
     private func shouldBeginGesture(in textView: TextImageView) -> Bool {
-        if textView.isActive { return true }
-        for view in textImageViews {
-            if !view.isGestureEnded {
-                return false
-            }
-        }
-        return true
+        return textImageViews.allSatisfy { $0 === textView || $0.isGestureEnded }
     }
-    
+
+    private func movingView(for gesture: UIGestureRecognizer) -> TextImageView? {
+        guard let view = gesture.view as? TextImageView, shouldBeginGesture(in: view) else { return nil }
+        if gesture.state == .began {
+            if view.activeTransforms.isEmpty {
+                context.action(.textWillBeginMove(view.data))
+                activeTextViewIfPossible(view)
+                bringTextViewToFront(view)
+            }
+            view.activeTransforms.insert(ObjectIdentifier(gesture))
+        }
+        return view.activeTransforms.contains(ObjectIdentifier(gesture)) ? view : nil
+    }
+
     /// 激活视图
     @discardableResult
     private func activeTextViewIfPossible(_ textView: TextImageView) -> Bool {
         if !shouldBeginGesture(in: textView) { return false }
         for view in textImageViews {
-            if view == textView && !textView.isActive {
-                bringTextViewToFront(textView)
-                imageView.bringSubviewToFront(cropLayerLeave)
-            }
             view.setActive(view == textView)
         }
         return true
     }
     
     private func bringTextViewToFront(_ textView: TextImageView) {
-        imageView.bringSubviewToFront(textView)
-        context.action(.textBringToFront(textView.data))
+        imageView.insertSubview(textView, belowSubview: cropLayerLeave)
         if let idx = textImageViews.firstIndex(of: textView) {
             textImageViews.remove(at: idx)
             textImageViews.append(textView)
@@ -248,9 +226,13 @@ extension PhotoEditorContentView {
     
     /// 拖拽手势
     @objc private func onTextPan(_ pan: UIPanGestureRecognizer) {
-        guard let textView = pan.view as? TextImageView else { return }
-        guard activeTextViewIfPossible(textView) else { return }
+        guard let textView = movingView(for: pan) else { return }
         
+        if pan.state == .cancelled || pan.state == .failed {
+            hideTrashView()
+            finishGesture(pan, view: textView)
+            return
+        }
         if pan.state == .began {
             textView.data.pointBeforePan = textView.data.point
         }
@@ -274,8 +256,6 @@ extension PhotoEditorContentView {
         switch pan.state {
         case .began:
             showTrashView()
-            bringTextViewToFront(textView)
-            context.action(.textWillBeginMove(textView.data))
         case .changed:
             check(targetView: textView, inTrashView: pan.location(in: self))
         default:
@@ -293,14 +273,13 @@ extension PhotoEditorContentView {
                 imageView.bringSubviewToFront(cropLayerLeave)
             }
             hideTrashView()
-            context.action(.textDidFinishMove(data: textView.data, delete: delete))
+            finishGesture(pan, view: textView, delete: delete)
         }
     }
     
     /// 捏合手势
     @objc private func onTextPinch(_ pinch: UIPinchGestureRecognizer) {
-        guard let textView = pinch.view as? TextImageView else { return }
-        guard activeTextViewIfPossible(textView) else { return }
+        guard let textView = movingView(for: pinch) else { return }
         
         let scale = textView.data.scale + (pinch.scale - 1.0)
         if scale < textView.data.scale || textView.frame.width < imageView.bounds.width*2.0 {
@@ -308,16 +287,33 @@ extension PhotoEditorContentView {
             textView.transform = textView.calculateTransform()
         }
         pinch.scale = 1.0
+        finishGesture(pinch, view: textView)
     }
     
     /// 旋转手势
     @objc private func onTextRotation(_ rotation: UIRotationGestureRecognizer) {
-        guard let textView = rotation.view as? TextImageView else { return }
-        guard activeTextViewIfPossible(textView) else { return }
+        guard let textView = movingView(for: rotation) else { return }
         
         textView.data.rotation += rotation.rotation
         textView.transform = textView.calculateTransform()
         rotation.rotation = 0.0
+        finishGesture(rotation, view: textView)
+    }
+
+    private func finishGesture(_ gesture: UIGestureRecognizer, view: TextImageView, delete: Bool = false) {
+        guard gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed else { return }
+        view.activeTransforms.remove(ObjectIdentifier(gesture))
+        // Pan, pinch and rotation form one edit. Any cancellation rolls all of it back.
+        if gesture.state != .ended { view.transformCancelled = true }
+        if delete { view.pendingDeletion = true }
+        guard view.isGestureEnded else { return }
+        if view.transformCancelled {
+            context.action(.textCancelMove)
+        } else {
+            context.action(.textDidFinishMove(data: view.data, delete: view.pendingDeletion))
+        }
+        view.transformCancelled = false
+        view.pendingDeletion = false
     }
 }
 

@@ -42,14 +42,15 @@ final class EditorEditOptionsView: UIView {
         let stackView = UIStackView(arrangedSubviews: buttons)
         stackView.axis = .horizontal
         stackView.distribution = .fillEqually
+        stackView.spacing = 8
         addSubview(stackView)
         stackView.snp.makeConstraints { maker in
             maker.top.bottom.equalToSuperview()
-            maker.leading.equalToSuperview().inset(12)
+            maker.leading.trailing.equalToSuperview()
         }
         buttons.forEach {
             $0.snp.makeConstraints { maker in
-                maker.width.height.equalTo(stackView.snp.height)
+                maker.width.equalTo(48).priority(749)
             }
             options.theme.buttonConfiguration[.photoOptions(options.toolOptions[$0.tag])]?.configuration($0)
         }

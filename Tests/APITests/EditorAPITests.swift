@@ -14,6 +14,279 @@ class EditorAPITests: XCTestCase {
     let testImageEditorControllerDelegate = TestImageEditorControllerDelegate()
     let testImageKitDataTrackDelegate = TestImageKitDataTrackDelegate()
     
+    @MainActor
+    func testPickerHistoryAcrossEntryPoints() throws {
+        let manager = PickerManager()
+        func open(_ manager: PickerManager, _ identifier: String) throws -> PhotoEditingStack {
+            let options = manager.photoEditorOptions(for: identifier)
+            XCTAssertTrue(options.cacheIdentifier.isEmpty)
+            return PhotoEditingStack(identifier: options.cacheIdentifier, session: try XCTUnwrap(options.session))
+        }
+        let grid = try open(manager, "a")
+        let stroke = DrawnPath(brush: Brush(), scale: 1, path: UIBezierPath())
+        grid.appendBrushStroke(stroke)
+        grid.appendMosaicStroke(stroke, index: 0)
+        grid.undo()
+        let preview = try open(manager, "a")
+        XCTAssertEqual(preview.edit.brushData.count, 1)
+        XCTAssertTrue(preview.edit.mosaicData.isEmpty)
+        XCTAssertTrue(preview.canRedo)
+        preview.redo()
+        XCTAssertEqual(preview.edit.mosaicData.first?.drawnPaths, [stroke])
+        preview.undo()
+        preview.setCropData(CropData())
+        XCTAssertTrue(preview.canRedo)
+        preview.addTextData(TextData())
+        XCTAssertFalse(preview.canRedo)
+        XCTAssertFalse(try open(manager, "b").canUndo)
+        XCTAssertFalse(try open(PickerManager(), "a").canUndo)
+        manager.clearAll()
+        XCTAssertFalse(try open(manager, "a").edit.isEdited)
+    }
+
+    @MainActor
+    func testCancelledTextMoveRestoresOrderAndKeepsRedo() throws {
+        let stack = PhotoEditingStack(identifier: "")
+        let first = TextData()
+        first.point = CGPoint(x: 10, y: 15)
+        let second = TextData()
+        stack.addTextData(first)
+        stack.addTextData(second)
+        stack.appendBrushStroke(DrawnPath(brush: Brush(), scale: 1, path: UIBezierPath()))
+        stack.undo()
+        stack.beginMoving(first)
+        first.point = .zero
+        first.rotation = 0.5
+        first.scale = 2
+        stack.cancelMoving()
+        XCTAssertEqual(stack.edit.textData.map { $0.id }, [first.id, second.id])
+        let restored = try XCTUnwrap(stack.edit.textData.first)
+        XCTAssertEqual(restored.point, CGPoint(x: 10, y: 15))
+        XCTAssertEqual(restored.rotation, 0)
+        XCTAssertEqual(restored.scale, 1)
+        stack.redo()
+        XCTAssertEqual(stack.edit.brushData.count, 1)
+        stack.undo()
+        stack.undo()
+        XCTAssertEqual(stack.edit.textData.count, 1)
+    }
+
+    @MainActor
+    func testIncrementalMosaicHistoryPreservesLayerBoundaries() {
+        let stack = PhotoEditingStack(identifier: "")
+        let styles = [0, 0, 1, 1, 0]
+        let paths = styles.map { _ in DrawnPath(brush: Brush(), scale: 1, path: UIBezierPath()) }
+        for (index, path) in zip(styles, paths) {
+            stack.appendMosaicStroke(path, index: index)
+        }
+        XCTAssertEqual(stack.edit.mosaicData.map { $0.drawnPaths.count }, [2, 2, 1])
+        for count in styles.indices.reversed() {
+            stack.undo()
+            XCTAssertEqual(stack.edit.mosaicData.flatMap { $0.drawnPaths }, Array(paths.prefix(count)))
+        }
+        XCTAssertFalse(stack.canUndo)
+        for _ in styles { stack.redo() }
+        XCTAssertEqual(stack.edit.mosaicData.map { $0.idx }, [0, 1, 0])
+        XCTAssertEqual(stack.edit.mosaicData.flatMap { $0.drawnPaths }, paths)
+    }
+
+    @MainActor
+    func testHistoryRestoresTextOrderStyleAndTransform() throws {
+        let stack = PhotoEditingStack(identifier: "")
+        let first = TextData()
+        let second = TextData()
+        first.text = "Same"
+        second.text = "Same"
+        stack.setCanvasWidths(drawing: 200, text: 200)
+        stack.addTextData(first)
+        stack.addTextData(second)
+        stack.beginMoving(first)
+        first.point.x = 15
+        first.scale = 2
+        first.rotation = 1
+        stack.addTextData(first)
+        XCTAssertEqual(stack.edit.textData.last?.id, first.id)
+        stack.undo()
+        XCTAssertEqual(stack.edit.textData.first?.id, first.id)
+        XCTAssertEqual(stack.edit.textData.first?.point, .zero)
+        stack.setCanvasWidths(drawing: 200, text: 400)
+        stack.redo()
+        let moved = try XCTUnwrap(stack.edit.textData.last)
+        XCTAssertEqual(moved.point.x, 30)
+        XCTAssertEqual(moved.rotation, 1)
+        XCTAssertEqual(moved.scale, 2)
+        let replacement = moved.snapshot()
+        replacement.text = "New"
+        replacement.isTextSelected = false
+        stack.addTextData(replacement)
+        stack.addTextData(replacement, delete: true)
+        stack.undo()
+        XCTAssertEqual(stack.edit.textData.last?.text, "New")
+        XCTAssertEqual(stack.edit.textData.last?.isTextSelected, false)
+        stack.undo()
+        XCTAssertEqual(stack.edit.textData.last?.text, "Same")
+        XCTAssertEqual(stack.edit.textData.last?.isTextSelected, true)
+        XCTAssertEqual(stack.edit.textData.count, 2)
+    }
+
+    @MainActor
+    func testLongToolOptionsScrollFromLeadingEdge() throws {
+        var options = EditorPhotoOptionsInfo()
+        options.brushColors = Array(repeating: .custom(color: .red), count: 25)
+        options.mosaicOptions = Array(repeating: .default, count: 25)
+        options.textColors = Array(repeating: options.textColors[0], count: 25)
+        let toolbar = EditorToolView(frame: CGRect(x: 0, y: 0, width: 320, height: 640),
+                                     context: PhotoEditorContext(options: options))
+        let text = EditorTextToolView(frame: CGRect(x: 0, y: 0, width: 320, height: 40),
+                                      options: options, idx: 2, isTextSelected: true)
+        text.layoutIfNeeded()
+        for panel in [toolbar.brushToolView as UIView, toolbar.mosaicToolView, text] {
+            panel.isHidden = false
+            toolbar.layoutIfNeeded()
+            let scroll = try XCTUnwrap(panel.subviews.compactMap { $0 as? UIScrollView }.first)
+            let row = try XCTUnwrap(scroll.subviews.compactMap { $0 as? UIStackView }.first)
+            XCTAssertEqual(row.arrangedSubviews.count, 25)
+            XCTAssertTrue(row.arrangedSubviews.allSatisfy { $0.bounds.width == $0.bounds.height })
+            XCTAssertEqual(row.frame.minX, panel === text ? 12 : 20, accuracy: 0.5)
+            XCTAssertGreaterThan(scroll.contentSize.width, panel.bounds.width)
+            XCTAssertTrue(row.arrangedSubviews.allSatisfy { !$0.isHidden })
+            XCTAssertTrue(scroll.layer.mask is CAGradientLayer)
+            scroll.contentOffset.x = 80
+            scroll.layoutIfNeeded()
+            XCTAssertEqual(scroll.layer.mask?.frame, scroll.bounds)
+            scroll.contentOffset.x = scroll.contentSize.width - scroll.bounds.width
+            scroll.layoutIfNeeded()
+            XCTAssertNil(scroll.layer.mask)
+            let last = try XCTUnwrap(row.arrangedSubviews.last)
+            XCTAssertTrue(scroll.bounds.contains(last.convert(last.bounds, to: scroll)))
+            if panel === text {
+                let toggle = try XCTUnwrap(text.subviews.compactMap { $0 as? UIButton }.first)
+                XCTAssertEqual(scroll.frame.minX, toggle.frame.maxX)
+                XCTAssertTrue(try XCTUnwrap(row.arrangedSubviews[2] as? ColorButton).isSelected)
+                XCTAssertEqual(toggle.frame.minX, 12)
+            }
+        }
+    }
+
+    @MainActor
+    func testHistoryDoesNotKeepRendererOrSourceImage() throws {
+        let manager = PickerManager()
+        weak var source: UIImage?
+        weak var renderer: PhotoEditingStack?
+        try autoreleasepool {
+            let stack = PhotoEditingStack(identifier: "", session: try XCTUnwrap(manager.photoEditorOptions(for: "a").session))
+            renderer = stack
+            stack.originImage = UIGraphicsImageRenderer(size: CGSize(width: 1000, height: 1000)).image { _ in }
+            source = stack.originImage
+            XCTAssertTrue(stack.configureMosaics([stack.originImage], fallback: 0))
+            var crop = CropData()
+            crop.rotateState = .landscapeLeft
+            stack.setCropData(crop)
+            stack.undo()
+        }
+        XCTAssertNil(renderer)
+        XCTAssertNil(source)
+        let reopened = PhotoEditingStack(identifier: "", session: try XCTUnwrap(manager.photoEditorOptions(for: "a").session))
+        XCTAssertFalse(reopened.edit.isEdited)
+        reopened.redo()
+        XCTAssertEqual(reopened.edit.cropData.rotateState, .landscapeLeft)
+    }
+
+    @MainActor
+    func testResizeWhilePlaceholderIsVisiblePreservesDraftCoordinates() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600)).image { _ in }
+        var options = PickerManager().photoEditorOptions(for: "asset")
+        // An empty style list schedules completion on the next main queue turn.
+        options.mosaicOptions = []
+        let draft = PhotoEditingStack(identifier: "", session: try XCTUnwrap(options.session))
+        let text = TextData()
+        text.frame = CGRect(x: 100, y: 40, width: 60, height: 30)
+        draft.setCanvasWidths(drawing: 400, text: 400)
+        draft.addTextData(text)
+        let editor = ImageEditorController(photo: image, placeholderImage: image, options: options,
+                                           delegate: testImageEditorControllerDelegate)
+        let root = try XCTUnwrap(editor.viewControllers.first)
+        root.view.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let resized = expectation(description: "Draft restored after resize")
+        DispatchQueue.main.async {
+            guard let canvas = root.view.subviews.compactMap({ $0 as? PhotoEditorContentView }).first else {
+                XCTFail("Missing editor canvas")
+                resized.fulfill()
+                return
+            }
+            XCTAssertTrue(canvas.isHidden)
+            root.view.frame.size.width = 600
+            root.view.layoutIfNeeded()
+            XCTAssertEqual(draft.edit.textCanvasWidth, 400)
+            DispatchQueue.main.async {
+                XCTAssertFalse(canvas.isHidden)
+                XCTAssertEqual(canvas.textImageViews.first?.data.frame.minX, 150)
+                XCTAssertEqual(draft.edit.textCanvasWidth, 600)
+                XCTAssertEqual(draft.edit.drawingCanvasWidth, 400)
+                root.view.frame.size.width = 500
+                root.view.layoutIfNeeded()
+                XCTAssertEqual(canvas.textImageViews.first?.data.frame.minX, 125)
+                XCTAssertEqual(draft.edit.textCanvasWidth, 500)
+                resized.fulfill()
+            }
+        }
+        wait(for: [resized], timeout: 5)
+        withExtendedLifetime(editor) {}
+    }
+
+    @MainActor
+    func testPickerDoneAfterUndoKeepsRedoAndExportsOriginalGeometry() throws {
+        let manager = PickerManager()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 240), format: format).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 240))
+        }
+        let options = manager.photoEditorOptions(for: "asset")
+        let draft = PhotoEditingStack(identifier: "", session: try XCTUnwrap(options.session))
+        var crop = CropData()
+        crop.rotateState = .landscapeLeft
+        crop.didCrop = true
+        crop.sourceRect = CGRect(x: 0.25, y: 0, width: 0.5, height: 1)
+        draft.setCropData(crop)
+        let placeholder = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 160)).image { _ in }
+        let editor = ImageEditorController(photo: image, placeholderImage: placeholder,
+                                           options: manager.photoEditorOptions(for: "asset"),
+                                           delegate: testImageEditorControllerDelegate)
+        let root = try XCTUnwrap(editor.viewControllers.first)
+        root.loadViewIfNeeded()
+        let preview = try XCTUnwrap(root.view.subviews.compactMap { $0 as? UIImageView }.first)
+        XCTAssertTrue(preview.image === placeholder)
+        XCTAssertFalse(preview.isHidden)
+        root.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        func toolbar() -> EditorToolView? {
+            root.view.subviews.compactMap { $0 as? EditorToolView }.first
+        }
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            toolbar()?.undoButton.isEnabled == true
+        }, object: nil)
+        wait(for: [ready], timeout: 5)
+        XCTAssertTrue(preview.isHidden)
+        XCTAssertNil(preview.image)
+        let controls = try XCTUnwrap(toolbar())
+        let canvas = try XCTUnwrap(root.view.subviews.compactMap { $0 as? PhotoEditorContentView }.first)
+        XCTAssertTrue(canvas.context.action(.undo))
+        XCTAssertTrue(controls.redoButton.isEnabled)
+        XCTAssertFalse(canvas.cropContext.lastCropData.didCropOrRotate)
+        XCTAssertEqual(canvas.scrollView.transform, .identity)
+        XCTAssertTrue(canvas.context.action(.done))
+        let result = try XCTUnwrap(testImageEditorControllerDelegate.result)
+        defer { try? FileManager.default.removeItem(at: result.mediaURL) }
+        XCTAssertFalse(result.isEdited)
+        XCTAssertEqual(UIImage(contentsOfFile: result.mediaURL.path)?.size, image.size)
+        let reopened = PhotoEditingStack(identifier: "", session: try XCTUnwrap(manager.photoEditorOptions(for: "asset").session))
+        XCTAssertNil(reopened.edit.outputImageData)
+        XCTAssertTrue(reopened.canRedo)
+        reopened.redo()
+        XCTAssertEqual(reopened.edit.cropData, crop)
+    }
+
     func testOpenPhoto() {
         let editor = ImageEditorController(photo: UIImage(), options: .init(), delegate: testImageEditorControllerDelegate)
         editor.trackDelegate = testImageKitDataTrackDelegate
@@ -43,7 +316,7 @@ class EditorAPITests: XCTestCase {
             var brush = Brush()
             brush.lineWidth = size.height - 10
             let stroke = DrawnPath(brush: brush, scale: 1, path: path)
-            stack.setMosaicData([MosaicData(idx: 0, drawnPaths: [stroke])])
+            stack.appendMosaicStroke(stroke, index: 0)
             func render(_ texture: UIImage) throws -> Data {
                 XCTAssertTrue(stack.configureMosaics([texture], fallback: 0))
                 return try XCTUnwrap(stack.output()?.pngData())
@@ -84,7 +357,7 @@ class EditorAPITests: XCTestCase {
         stack.originImageViewBounds = canvas.baseImageBounds
         stack.addTextData(data)
         let stroke = DrawnPath(brush: Brush(), scale: 1, path: UIBezierPath())
-        stack.setMosaicData([MosaicData(idx: 0, drawnPaths: [stroke])])
+        stack.appendMosaicStroke(stroke, index: 0)
         canvas.calculateFinalFrame(with: 2)
         XCTAssertNil(stack.output())
         XCTAssertEqual(data.finalFrame, CGRect(x: 54, y: 24, width: 300, height: 120))
@@ -114,7 +387,7 @@ class EditorAPITests: XCTestCase {
         let mosaic = Mosaic(mosaicOptions: [.custom(icon: nil, mosaic: solid(.blue)), .default],
                             originalMosaicImage: solid(.red))
         for index in [-1, 3] {
-            stack.setMosaicData([MosaicData(idx: index, drawnPaths: [stroke])])
+            stack.appendMosaicStroke(stroke, index: index)
             XCTAssertFalse(stack.configureMosaics([], fallback: 0))
             XCTAssertNil(stack.output())
             XCTAssertTrue(stack.configureMosaics(mosaic.mosaicImage, fallback: 1))
@@ -124,11 +397,12 @@ class EditorAPITests: XCTestCase {
             XCTAssertEqual(mosaic.contentViews.first?.drawnPaths.first?.uuid, stroke.uuid)
             let repaired = try XCTUnwrap(stack.output()?.pngData())
             XCTAssertNotEqual(repaired, original)
-            stack.setMosaicData([MosaicData(idx: 1, drawnPaths: [stroke])])
+            stack.undo()
+            stack.appendMosaicStroke(stroke, index: 1)
             XCTAssertEqual(stack.output()?.pngData(), repaired)
             XCTAssertFalse(stack.configureMosaics([], fallback: 0))
             XCTAssertNil(stack.output())
-            stack.mosaicUndo()
+            stack.undo()
             XCTAssertEqual(stack.output()?.pngData(), original)
         }
     }
@@ -272,10 +546,10 @@ class EditorAPITests: XCTestCase {
             if cancel {
                 canvas.restoreHiddenTextView()
             } else {
-                canvas.removeHiddenTextView()
-                XCTAssertTrue(canvas.textImageViews.isEmpty)
-                data.text = "Updated"
-                canvas.addText(data: data)
+                let replacement = data.snapshot()
+                replacement.text = "Updated"
+                canvas.updateTextView(with: .init(textData: [replacement]))
+                XCTAssertTrue(canvas.textImageViews.first?.data === replacement)
             }
             XCTAssertEqual(canvas.textImageViews.count, 1)
             XCTAssertFalse(try XCTUnwrap(canvas.textImageViews.first).isHidden)
@@ -344,6 +618,39 @@ class EditorAPITests: XCTestCase {
     }
 
     @MainActor
+    func testShortOptionStripHasNoFade() throws {
+        let panel = EditorMosaicToolView(frame: CGRect(x: 0, y: 0, width: 402, height: 44), options: .init())
+        panel.layoutIfNeeded()
+        let scroll = try XCTUnwrap(panel.subviews.compactMap { $0 as? UIScrollView }.first)
+        XCTAssertLessThan(scroll.contentSize.width, scroll.bounds.width)
+        XCTAssertNil(scroll.layer.mask)
+    }
+
+    @MainActor
+    func testPhotoEditorToolbarLayout() {
+        for width: CGFloat in [320, 402] {
+            let toolbar = EditorToolView(frame: CGRect(x: 0, y: 0, width: width, height: 874),
+                                         context: PhotoEditorContext(options: .init()))
+            toolbar.semanticContentAttribute = .forceLeftToRight
+            toolbar.layoutIfNeeded()
+            XCTAssertFalse(toolbar.cancelButton.currentTitle?.isEmpty ?? true)
+            XCTAssertEqual(toolbar.cancelButton.frame.midY, toolbar.undoButton.frame.midY)
+            XCTAssertEqual(toolbar.undoButton.frame.midY, toolbar.redoButton.frame.midY)
+            XCTAssertEqual(toolbar.redoButton.frame.maxX, width - 24)
+            XCTAssertEqual(toolbar.editOptionsView.frame.minX, 20)
+            XCTAssertLessThan(toolbar.editOptionsView.frame.maxX, toolbar.doneButton.frame.minX)
+            XCTAssertEqual(toolbar.editOptionsView.frame.midY, toolbar.doneButton.frame.midY)
+            XCTAssertEqual(toolbar.doneButton.frame.maxX, width - 24)
+            XCTAssertEqual(toolbar.doneButton.bounds.width, toolbar.doneButton.intrinsicContentSize.width, accuracy: 0.5)
+            XCTAssertEqual(toolbar.doneButton.bounds.height, toolbar.doneButton.intrinsicContentSize.height, accuracy: 0.5)
+            XCTAssertEqual(toolbar.undoButton.bounds.width, 44)
+            XCTAssertEqual(toolbar.redoButton.bounds.width, 44)
+            XCTAssertLessThan(toolbar.brushToolView.frame.maxY, toolbar.editOptionsView.frame.minY)
+            XCTAssertGreaterThan(toolbar.brushToolView.frame.minY, toolbar.undoButton.frame.maxY)
+        }
+    }
+
+    @MainActor
     func testRightToLeftEditorToolbar() {
         let toolbar = EditorToolView(frame: CGRect(x: 0, y: 0, width: 430, height: 780),
                                      context: PhotoEditorContext(options: .init()))
@@ -353,9 +660,11 @@ class EditorAPITests: XCTestCase {
         }
         forceRTL(toolbar)
         toolbar.layoutIfNeeded()
-        XCTAssertLessThanOrEqual(toolbar.doneButton.frame.maxX, toolbar.editOptionsView.frame.minX)
-        let mosaic = toolbar.mosaicToolView
-        XCTAssertLessThan(mosaic.undoButton.frame.maxX, mosaic.bounds.midX)
+        XCTAssertLessThan(toolbar.doneButton.frame.midX, toolbar.bounds.midX)
+        XCTAssertLessThan(toolbar.redoButton.frame.maxX, toolbar.undoButton.frame.minX)
+        XCTAssertLessThan(toolbar.undoButton.frame.maxX, toolbar.cancelButton.frame.minX)
+        XCTAssertLessThan(toolbar.doneButton.frame.maxX, toolbar.editOptionsView.frame.minX)
+        XCTAssertEqual(toolbar.editOptionsView.frame.maxX, toolbar.bounds.width - 20, accuracy: 0.5)
     }
 
     @MainActor
@@ -387,6 +696,28 @@ class EditorAPITests: XCTestCase {
                 XCTAssertTrue(path.contains(CGPoint(x: edge - inside, y: start.midY), using: .evenOdd))
             }
             wait(for: [finished], timeout: 2)
+        }
+    }
+
+    @MainActor
+    func testPreviewMaskAppearsWithoutImplicitAnimation() {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300)).image { _ in }
+        let canvas = PhotoEditorContentView(frame: CGRect(x: 0, y: 0, width: 402, height: 874),
+                                            image: image, context: PhotoEditorContext(options: .init()))
+        let mask = canvas.cropLayerLeave
+        var crop = CropData()
+        crop.didCrop = true
+        crop.sourceRect = CGRect(x: 0, y: 0.25, width: 1, height: 0.5)
+        for data in [CropData(), crop] {
+            UIView.animate(withDuration: 0.3) {
+                canvas.restoreInitialEdit(.init(cropData: data))
+            }
+            XCTAssertEqual(mask.cropLayer.frame, mask.bounds)
+            XCTAssertNotNil(mask.path)
+            for key in ["bounds", "position", "path"] {
+                XCTAssertNil(mask.cropLayer.action(forKey: key))
+            }
+            XCTAssertTrue((mask.cropLayer.animationKeys() ?? []).isEmpty)
         }
     }
 
@@ -449,6 +780,44 @@ class EditorAPITests: XCTestCase {
     }
 
     @MainActor
+    func testHalfHeightCropHistoryKeepsMosaicMaskAligned() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 800)).image { _ in }
+        let canvas = PhotoEditorContentView(frame: CGRect(x: 0, y: 0, width: 402, height: 874),
+                                            image: image, context: PhotoEditorContext(options: .init()))
+        let mosaic = Mosaic(mosaicOptions: [.default], originalMosaicImage: image)
+        canvas.mosaic = mosaic
+        canvas.imageView.insertSubview(mosaic, belowSubview: canvas.canvas)
+        canvas.layoutIfNeeded()
+        let stack = PhotoEditingStack(identifier: "")
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 50, y: 300))
+        path.addLine(to: CGPoint(x: 150, y: 350))
+        let stroke = DrawnPath(brush: Brush(), scale: 1, path: path)
+        stack.appendMosaicStroke(stroke, index: 0)
+        var crop = CropData()
+        crop.didCrop = true
+        crop.sourceRect = CGRect(x: 0, y: 0.25, width: 1, height: 0.5)
+        stack.setCropData(crop)
+        canvas.restoreInitialEdit(stack.edit)
+        canvas.layoutIfNeeded()
+        CATransaction.flush()
+        let content = try XCTUnwrap(mosaic.contentViews.first)
+        let mask = try XCTUnwrap(content.subviews.first?.layer.mask)
+        let croppedSize = mask.bounds.size
+
+        for redo in [false, true] {
+            if redo { stack.redo() } else { stack.undo() }
+            canvas.restoreInitialEdit(stack.edit)
+            XCTAssertEqual(mask.bounds.size == croppedSize, redo)
+            XCTAssertEqual(mask.frame, content.bounds)
+            XCTAssertEqual(mask.bounds.width, canvas.canvas.bounds.width, accuracy: 0.5)
+            XCTAssertEqual(mask.bounds.height, canvas.canvas.bounds.height, accuracy: 0.5)
+            XCTAssertTrue((mask.animationKeys() ?? []).isEmpty, "Unexpected mask animations: \(mask.animationKeys() ?? [])")
+            CATransaction.flush()
+        }
+    }
+
+    @MainActor
     func testPhotoCanvasPreservesCropAndOverlaysAcrossResize() throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -481,12 +850,11 @@ class EditorAPITests: XCTestCase {
         var brush = Brush()
         brush.color = .red
         brush.lineWidth = 8
-        stack.setBrushData([BrushData(drawnPath: DrawnPath(brush: brush,
-                                                         scale: 1, path: path))])
+        stack.appendBrushStroke(DrawnPath(brush: brush, scale: 1, path: path))
         let mosaicPath = UIBezierPath()
         mosaicPath.move(to: CGPoint(x: 105, y: 140))
         mosaicPath.addLine(to: CGPoint(x: 195, y: 170))
-        stack.setMosaicData([MosaicData(idx: 0, drawnPaths: [DrawnPath(brush: brush, scale: 1, path: mosaicPath)])])
+        stack.appendMosaicStroke(DrawnPath(brush: brush, scale: 1, path: mosaicPath), index: 0)
         let text = TextData()
         text.text = "Resize"
         text.frame = CGRect(x: 110, y: 120, width: 60, height: 20)
@@ -549,13 +917,14 @@ class EditorAPITests: XCTestCase {
     }
 
     class TestImageEditorControllerDelegate: ImageEditorControllerDelegate {
+        var result: EditorResult?
         
         func imageEditorDidCancel(_ editor: ImageEditorController) {
             
         }
         
         func imageEditor(_ editor: ImageEditorController, didFinishEditing result: EditorResult) {
-            let _ = result.isEdited
+            self.result = result
             let _ = result.mediaURL
             
             switch result.type {

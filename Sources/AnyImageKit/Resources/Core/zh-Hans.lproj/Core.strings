@@ -27,6 +27,7 @@
 "LOADING" = "正在加载";
 "RELOAD" = "重新加载";
 
+"REDO" = "重做";
 "UNDO" = "撤销";
 "PLAY" = "播放";
 "PAUSE" = "暂停";

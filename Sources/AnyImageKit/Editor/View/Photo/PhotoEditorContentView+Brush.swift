@@ -15,8 +15,8 @@ extension PhotoEditorContentView: CanvasDelegate {
         context.action(.brushBeginDraw)
     }
     
-    func canvasDidEndDraw() {
-        context.action(.brushFinishDraw(canvas.drawnPaths.map { BrushData(drawnPath: $0) }))
+    func canvasDidEndDraw(_ path: DrawnPath) {
+        context.action(.brushFinishDraw(path))
     }
 }
 

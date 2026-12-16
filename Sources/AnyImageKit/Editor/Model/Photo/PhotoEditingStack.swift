@@ -18,7 +18,36 @@ final class PhotoEditingStack {
     
     weak var delegate: PhotoEditingStackDelegate?
     
-    private(set) var edit: Edit = .init()
+    // A Picker retains only this session. Rendering resources belong to the open editor.
+    final class Session {
+        fileprivate var edit = Edit()
+        fileprivate var entries: [Entry] = []
+        fileprivate var position = 0
+    }
+
+    fileprivate struct TextItem {
+        let index: Int
+        let data: TextData
+        let width: CGFloat
+    }
+
+    fileprivate enum Entry {
+        case brush(BrushData)
+        case mosaic(Int, DrawnPath, newLayer: Bool)
+        case crop(CropData, CropData)
+        case text(TextItem?, TextItem?)
+    }
+
+    private let session: Session
+    private var movingText: TextItem?
+    var edit: Edit { session.edit }
+    var canUndo: Bool { session.position > 0 }
+    var canRedo: Bool { session.position < session.entries.count }
+
+    func setCanvasWidths(drawing: CGFloat, text: CGFloat) {
+        session.edit.drawingCanvasWidth = drawing
+        session.edit.textCanvasWidth = text
+    }
     
     // 以下字段是输出时用于计算的临时变量，不需要缓存
     var originImage: UIImage = .init()
@@ -28,7 +57,8 @@ final class PhotoEditingStack {
     private let identifier: String
     private let cache = CodableCacheTool(module: .editor(.default))
     
-    init(identifier: String) {
+    init(identifier: String, session: Session = Session()) {
+        self.session = session
         self.identifier = identifier
         load()
     }
@@ -45,7 +75,8 @@ extension PhotoEditingStack {
     func load() {
         if identifier.isEmpty { return }
         if let model: Edit = cache.retrieveModel(forKey: identifier) {
-            edit = model
+            session.edit = model
+            for item in edit.textData where item.id == nil { item.id = UUID() }
         }
     }
 }
@@ -64,71 +95,124 @@ extension PhotoEditingStack {
         var drawingCanvasWidth: CGFloat?
     }
     
-    func setBrushData(_ dataList: [BrushData]) {
-        edit.brushData = dataList
-        delegate?.editingStack(self, needUpdatePreview: edit)
+    private func record(_ entry: Entry, updatePreview: Bool = true) {
+        session.entries.removeSubrange(session.position...)
+        session.entries.append(entry)
+        session.position += 1
+        session.edit.outputImageData = nil
+        if updatePreview { delegate?.editingStack(self, needUpdatePreview: edit) }
     }
-    
-    func setMosaicData(_ dataList: [MosaicData]) {
-        edit.mosaicData = dataList.filter { !$0.drawnPaths.isEmpty }
-        delegate?.editingStack(self, needUpdatePreview: edit)
+
+    // The drawing view already displays the finished stroke.
+    func appendBrushStroke(_ path: DrawnPath) {
+        let stroke = BrushData(drawnPath: path)
+        session.edit.brushData.append(stroke)
+        record(.brush(stroke), updatePreview: false)
     }
-    
+
+    func appendMosaicStroke(_ path: DrawnPath, index: Int) {
+        let newLayer = edit.mosaicData.last?.idx != index
+        appendMosaic(path, index: index, newLayer: newLayer)
+        record(.mosaic(index, path, newLayer: newLayer), updatePreview: false)
+    }
+
+    private func appendMosaic(_ path: DrawnPath, index: Int, newLayer: Bool) {
+        if newLayer {
+            session.edit.mosaicData.append(MosaicData(idx: index, drawnPaths: [path]))
+        } else {
+            let last = edit.mosaicData.count - 1
+            session.edit.mosaicData[last].drawnPaths.append(path)
+        }
+    }
+
     func setCropData(_ data: CropData) {
-        edit.cropData = data
+        let old = edit.cropData
+        let a = old.resolvedSourceRect
+        let b = data.resolvedSourceRect
+        let delta = [a.minX - b.minX, a.minY - b.minY, a.maxX - b.maxX, a.maxY - b.maxY]
+        guard old.rotateState != data.rotateState || delta.contains(where: { abs($0) > 0.000001 }) else { return }
+        session.edit.cropData = data
+        record(.crop(old, data))
+    }
+
+    private func item(_ data: TextData) -> TextItem? {
+        guard let index = edit.textData.firstIndex(where: { $0.id == data.id }) else { return nil }
+        return TextItem(index: index, data: edit.textData[index].snapshot(), width: edit.textCanvasWidth ?? 0)
+    }
+
+    func beginMoving(_ data: TextData) {
+        if movingText == nil { movingText = item(data) }
+    }
+
+    private func restoredText(_ item: TextItem) -> TextData {
+        let scale = item.width > 0 ? (edit.textCanvasWidth ?? item.width) / item.width : 1
+        return item.data.snapshot(scale: scale)
+    }
+
+    func cancelMoving() {
+        guard let before = movingText else { return }
+        movingText = nil
+        // Only the view changed its stacking order during the gesture.
+        session.edit.textData[before.index] = restoredText(before)
         delegate?.editingStack(self, needUpdatePreview: edit)
     }
-    
-    func addTextData(_ data: TextData) {
-        edit.textData.append(data)
+
+    func addTextData(_ data: TextData, delete: Bool = false) {
+        let before = movingText ?? item(data)
+        movingText = nil
+        if let old = before {
+            if !delete && old.index == edit.textData.count - 1 && old.data == data { return }
+            session.edit.textData.remove(at: old.index)
+        } else if delete { return }
+        if !delete { session.edit.textData.append(data) }
+        record(.text(before, delete ? nil : item(data)))
+    }
+
+    func undo() {
+        guard canUndo else { return }
+        session.position -= 1
+        apply(session.entries[session.position], forward: false)
+    }
+
+    func redo() {
+        guard canRedo else { return }
+        let entry = session.entries[session.position]
+        session.position += 1
+        apply(entry, forward: true)
+    }
+
+    private func apply(_ entry: Entry, forward: Bool) {
+        switch entry {
+        case .brush(let stroke):
+            if forward { session.edit.brushData.append(stroke) } else { session.edit.brushData.removeLast() }
+        case let .mosaic(index, stroke, newLayer):
+            if forward {
+                appendMosaic(stroke, index: index, newLayer: newLayer)
+            } else if newLayer {
+                session.edit.mosaicData.removeLast()
+            } else {
+                let last = edit.mosaicData.count - 1
+                session.edit.mosaicData[last].drawnPaths.removeLast()
+            }
+        case let .crop(before, after):
+            session.edit.cropData = forward ? after : before
+        case let .text(before, after):
+            if let old = forward ? before : after { session.edit.textData.remove(at: old.index) }
+            if let new = forward ? after : before {
+                session.edit.textData.insert(restoredText(new), at: new.index)
+            }
+        }
+        session.edit.outputImageData = nil
         delegate?.editingStack(self, needUpdatePreview: edit)
     }
-    
-    func removeTextData(_ data: TextData) {
-        if let idx = edit.textData.firstIndex(of: data) {
-            edit.textData.remove(at: idx)
-            delegate?.editingStack(self, needUpdatePreview: edit)
-        }
-    }
-    
-    func updateTextData(_ data: TextData) {
-        if let idx = edit.textData.firstIndex(of: data) {
-            edit.textData.remove(at: idx)
-            edit.textData.append(data)
-        }
-    }
-    
-    func moveTextDataToTop(_ data: TextData) {
-        if let idx = edit.textData.firstIndex(of: data) {
-            edit.textData.remove(at: idx)
-            edit.textData.append(data)
-        }
-    }
-    
+
     func setOutputImage(_ image: UIImage, textCanvasWidth: CGFloat) {
         guard let data = image.pngData() else { return }
-        edit.outputImageData = data
-        edit.textCanvasWidth = textCanvasWidth
-        edit.drawingCanvasWidth = originImageViewBounds.width
+        session.edit.outputImageData = data
+        session.edit.textCanvasWidth = textCanvasWidth
+        session.edit.drawingCanvasWidth = originImageViewBounds.width
     }
     
-    func canvasUndo() {
-        guard !edit.brushData.isEmpty else { return }
-        edit.brushData.removeLast()
-        delegate?.editingStack(self, needUpdatePreview: edit)
-    }
-    
-    func mosaicUndo() {
-        guard let data = edit.mosaicData.last else { return }
-        if data.drawnPaths.count == 1 {
-            edit.mosaicData.removeLast()
-        } else {
-            var paths = data.drawnPaths
-            paths.removeLast()
-            edit.mosaicData[edit.mosaicData.count-1] = MosaicData(idx: data.idx, drawnPaths: paths)
-        }
-        delegate?.editingStack(self, needUpdatePreview: edit)
-    }
 }
 
 extension PhotoEditingStack.Edit {
@@ -137,13 +221,6 @@ extension PhotoEditingStack.Edit {
         return cropData.didCrop || cropData.rotateState != .portrait || !brushData.isEmpty || !mosaicData.isEmpty || !textData.isEmpty
     }
     
-    var canvasCanUndo: Bool {
-        return !brushData.isEmpty
-    }
-    
-    var mosaicCanUndo: Bool {
-        return !mosaicData.flatMap { $0.drawnPaths }.isEmpty
-    }
 }
 
 extension PhotoEditingStack.Edit: Equatable {
@@ -168,7 +245,7 @@ extension PhotoEditingStack {
         mosaicImages = images
         guard !edit.mosaicData.isEmpty else { return true }
         guard images.indices.contains(fallback) else { return false }
-        edit.mosaicData = edit.mosaicData.map { data in
+        session.edit.mosaicData = edit.mosaicData.map { data in
             guard !images.indices.contains(data.idx) else { return data }
             return MosaicData(idx: fallback, drawnPaths: data.drawnPaths)
         }

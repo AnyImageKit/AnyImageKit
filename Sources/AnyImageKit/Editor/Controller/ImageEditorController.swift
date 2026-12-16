@@ -40,6 +40,14 @@ open class ImageEditorController: AnyImageNavigationController {
         self.editorDelegate = delegate
     }
     
+    // Picker already owns the last confirmed result. Use it only during loading.
+    convenience init(photo resource: EditorPhotoResource, placeholderImage: UIImage?,
+                     options: EditorPhotoOptionsInfo, delegate: ImageEditorControllerDelegate) {
+        self.init()
+        update(photo: resource, placeholderImage: placeholderImage, options: options)
+        editorDelegate = delegate
+    }
+
     /// Init Video Editor
     public convenience init(video resource: EditorVideoResource, placeholderImage: UIImage?, options: EditorVideoOptionsInfo, delegate: ImageEditorControllerDelegate) {
         self.init()
@@ -99,12 +107,17 @@ open class ImageEditorController: AnyImageNavigationController {
     }
     
     open func update(photo resource: EditorPhotoResource, options: EditorPhotoOptionsInfo) {
+        update(photo: resource, placeholderImage: nil, options: options)
+    }
+
+    private func update(photo resource: EditorPhotoResource, placeholderImage: UIImage?, options: EditorPhotoOptionsInfo) {
         guard viewControllers.isEmpty || enableForceUpdate else {
             return
         }
         enableDebugLog = options.enableDebugLog
         let checkedOptions = check(resource: resource, options: options)
-        let rootViewController = PhotoEditorController(photo: resource, options: checkedOptions, delegate: self)
+        let rootViewController = PhotoEditorController(photo: resource, placeholderImage: placeholderImage,
+                                                       options: checkedOptions, delegate: self)
         rootViewController.trackObserver = self
         viewControllers = [rootViewController]
     }
@@ -122,6 +135,9 @@ open class ImageEditorController: AnyImageNavigationController {
 extension ImageEditorController {
     
     private func check(resource: EditorPhotoResource, options: EditorPhotoOptionsInfo) -> EditorPhotoOptionsInfo {
+        var options = options
+        if options.brushColors.isEmpty { options.brushColors = EditorBrushColorOption.allCases }
+        if !options.brushColors.indices.contains(options.defaultBrushIndex) { options.defaultBrushIndex = 0 }
         #if DEBUG
         switch resource {
         case let resource as URL:
@@ -131,8 +147,6 @@ extension ImageEditorController {
         }
 
         assert(options.cacheIdentifier.firstIndex(of: "/") == nil, "Cache identifier can't contains '/'")
-        assert(options.mosaicOptions.count <= 5, "Mosaic count can't more then 5")
-
         if options.rotationDirection != .turnOff {
             for cropOption in options.cropOptions {
                 if case let .custom(w, h) = cropOption, !options.cropOptions.contains(.custom(w: h, h: w)) {
@@ -141,15 +155,8 @@ extension ImageEditorController {
             }
         }
         #else
-        var options = options
         if options.cacheIdentifier.firstIndex(of: "/") != nil {
             options.cacheIdentifier = options.cacheIdentifier.replacingOccurrences(of: "/", with: "-")
-        }
-        if options.brushColors.count > 7 {
-            options.brushColors = Array(options.brushColors.prefix(upTo: 7))
-        }
-        if options.mosaicOptions.count > 5 {
-            options.mosaicOptions = Array(options.mosaicOptions.prefix(upTo: 5))
         }
         if options.cropOptions.isEmpty {
             options.cropOptions = [.free]

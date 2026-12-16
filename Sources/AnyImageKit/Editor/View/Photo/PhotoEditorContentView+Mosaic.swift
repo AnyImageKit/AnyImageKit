@@ -64,9 +64,8 @@ extension PhotoEditorContentView: MosaicDelegate {
         context.action(.mosaicBeginDraw)
     }
     
-    func mosaicDidEndDraw() {
-        guard let mosaic = mosaic else { return }
-        context.action(.mosaicFinishDraw(mosaic.contentViews.map { MosaicData(idx: $0.idx, drawnPaths: $0.drawnPaths) }))
+    func mosaicDidEndDraw(_ path: DrawnPath, index: Int) {
+        context.action(.mosaicFinishDraw(index, path))
     }
 }
 

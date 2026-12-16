@@ -22,7 +22,7 @@ extension AssetPickerViewController {
         }
         if asset.mediaType == .photo || asset.mediaType == .photoLive {
             if let image = asset._images[.initial] {
-                showEditor(image, identifier: asset.identifier, tag: displayIndex)
+                showEditor(image, asset: asset, tag: displayIndex)
             } else {
                 view.hud.show(text: manager.options.theme[string: .loading])
                 let options = _PhotoFetchOptions(sizeMode: .preview(manager.options.largePhotoMaxWidth)) { (progress, error, isAtEnd, info) in
@@ -38,7 +38,7 @@ extension AssetPickerViewController {
                         case .success(let response):
                             if !response.isDegraded {
                                 self.view.hud.hide()
-                                self.showEditor(response.image, identifier: asset.identifier, tag: displayIndex)
+                                self.showEditor(response.image, asset: asset, tag: displayIndex)
                             }
                         case .failure(let error):
                             self.view.hud.hide()
@@ -57,13 +57,12 @@ extension AssetPickerViewController {
         }
     }
     
-    private func showEditor(_ image: UIImage, identifier: String, tag: Int) {
-        var options = manager.options.editorPhotoOptions
-        options.enableDebugLog = manager.options.enableDebugLog
-        options.cacheIdentifier = identifier.replacingOccurrences(of: "/", with: "-")
-        let controller = ImageEditorController(photo: image, options: options, delegate: self)
+    private func showEditor(_ image: UIImage, asset: Asset, tag: Int) {
+        let options = manager.photoEditorOptions(for: asset.identifier)
+        let controller = ImageEditorController(photo: image, placeholderImage: asset._images[.edited],
+                                               options: options, delegate: self)
         controller.tag = tag
-        present(controller, animated: true, completion: nil)
+        present(controller, animated: false, completion: nil)
     }
 }
 

@@ -11,7 +11,7 @@ import UIKit
 protocol MosaicDelegate: AnyObject {
     
     func mosaicDidBeginDraw()
-    func mosaicDidEndDraw()
+    func mosaicDidEndDraw(_ path: DrawnPath, index: Int)
 }
 
 protocol MosaicDataSource: AnyObject {
@@ -144,13 +144,9 @@ extension Mosaic {
         return contentView
     }
     
-    private func removeEmptyContent(removeLast: Bool = false) {
-        for (i, content) in contentViews.reversed().enumerated() {
-            let idx = contentViews.count - 1 - i
-            if content.drawnPaths.isEmpty {
-                if i == 0 && !removeLast { continue }
-                contentViews.remove(at: idx)
-            }
+    private func removeEmptyContent() {
+        while let last = contentViews.last, last.drawnPaths.isEmpty {
+            contentViews.removeLast().removeFromSuperview()
         }
     }
 }

@@ -17,6 +17,25 @@ struct FetchRecord {
 
 final class PickerManager {
 
+    #if ANYIMAGEKIT_ENABLE_EDITOR
+    private var photoSessions: [String: PhotoEditingStack.Session] = [:]
+
+    private func photoSession(for identifier: String) -> PhotoEditingStack.Session {
+        if let session = photoSessions[identifier] { return session }
+        let session = PhotoEditingStack.Session()
+        photoSessions[identifier] = session
+        return session
+    }
+
+    func photoEditorOptions(for identifier: String) -> EditorPhotoOptionsInfo {
+        var result = options.editorPhotoOptions
+        result.enableDebugLog = options.enableDebugLog
+        result.cacheIdentifier = ""
+        result.session = photoSession(for: identifier)
+        return result
+    }
+    #endif
+
     private struct ConvertedLivePhoto {
         let image: UIImage
         let isEdited: Bool
@@ -64,6 +83,9 @@ extension PickerManager {
         failedAssets.removeAll()
         disabledLivePhotoIdentifiers.removeAll()
         convertedLivePhotos.removeAll()
+        #if ANYIMAGEKIT_ENABLE_EDITOR
+        photoSessions.removeAll()
+        #endif
         cache.clearAll()
         cancelAllFetch()
     }

@@ -12,15 +12,11 @@ final class TextImageView: UIView {
     
     let data: TextData
     
-    var isGestureEnded: Bool {
-        for gesture in gestureRecognizers ?? [] {
-            if gesture.state == .changed {
-                return false
-            }
-        }
-        return true
-    }
-    
+    var pendingDeletion = false
+    var transformCancelled = false
+    var activeTransforms = Set<ObjectIdentifier>()
+    var isGestureEnded: Bool { activeTransforms.isEmpty }
+
     /// 激活
     private(set) var isActive: Bool = false
     

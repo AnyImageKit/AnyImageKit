@@ -195,6 +195,7 @@ extension EditorTheme {
         case textColor(EditorTextColor)
         
         case undo
+        case redo
         case textSwitch
         
         case cropRotation

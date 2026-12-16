@@ -132,7 +132,7 @@ enum EditorPenColorOption: Equatable {
 
 `UIColorWell` 是 iOS 14 新出的 API，可以让用户自定义选择颜色。
 
-`penColors` 最多允许设置 7 个颜色。
+`brushColors` 和 `mosaicOptions` 均不限制数量。选项在底部工具栏上方靠左排列，超出可用宽度时可以左右滚动。
 
 
 
@@ -195,7 +195,7 @@ enum EditorMosaicOption: Equatable {
 
 ### TextColors ([EditorTextColor])
 
-`textColors` 是输入文本的颜色，默认为 `[white, black, red, yellow, green, blue, purple]`。
+`textColors` 是输入文本的颜色，默认为 `[white, black, red, yellow, green, blue, purple]`。颜色选项在样式按钮右侧靠左排列，超出可用宽度时可以左右滚动，样式按钮保持固定。
 
 ```swift
 struct EditorTextColor: Equatable {
@@ -275,7 +275,9 @@ enum EditorRotationDirection: Equatable {
 
 `cacheIdentifier` 是缓存标识符，默认为 `""`，即默认不缓存。
 
-如果设置了这个配置项，每次编辑的行为都会被记录下来，下次再进入 `Editor` 会读取编辑记录并复原。如果你试过从 `Picker → Editor` 进行编辑，退出再进入编辑，你会发现上次编辑过的内容是可以撤销的，这就是编辑记录缓存的效果。
+独立使用 `Editor` 时，设置此项后，点击「完成」会缓存当前编辑结果。下次打开时恢复该结果，撤销和重做历史仅在本次编辑期间有效。
+
+同一个 `Picker` 按照片在内存中保存草稿和历史。点击「取消」返回后，从网格或预览重新进入都能继续撤销和重做。只有点击「完成」才会更新选择器中的图片。关闭选择器后，本轮历史随之释放。
 
 **注意**：由于缓存会写入磁盘，所以缓存字符串中不允许包含 `/` 字符。
 

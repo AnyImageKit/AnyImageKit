@@ -30,7 +30,7 @@ extension PhotoPreviewController {
         guard let asset = asset(at: currentIndex) else { return }
         if asset.mediaType == .photo || asset.mediaType == .photoLive {
             if let image = asset._images[.initial] {
-                showEditor(image, identifier: asset.identifier)
+                showEditor(image, asset: asset)
             } else {
                 view.hud.show()
                 let options = _PhotoFetchOptions(sizeMode: .preview(manager.options.largePhotoMaxWidth))
@@ -40,7 +40,7 @@ extension PhotoPreviewController {
                     case .success(let response):
                         if !response.isDegraded {
                             self.view.hud.hide()
-                            self.showEditor(response.image, identifier: asset.identifier)
+                            self.showEditor(response.image, asset: asset)
                         }
                     case .failure(let error):
                         self.view.hud.hide()
@@ -62,11 +62,10 @@ extension PhotoPreviewController {
 // MARK: - Private function
 extension PhotoPreviewController {
     
-    private func showEditor(_ image: UIImage, identifier: String) {
-        var options = manager.options.editorPhotoOptions
-        options.enableDebugLog = manager.options.enableDebugLog
-        options.cacheIdentifier = identifier.replacingOccurrences(of: "/", with: "-")
-        let controller = ImageEditorController(photo: image, options: options, delegate: self)
+    private func showEditor(_ image: UIImage, asset: Asset) {
+        let options = manager.photoEditorOptions(for: asset.identifier)
+        let controller = ImageEditorController(photo: image, placeholderImage: asset._images[.edited],
+                                               options: options, delegate: self)
         present(controller, animated: false, completion: nil)
     }
 }

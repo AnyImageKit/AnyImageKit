@@ -15,14 +15,14 @@ enum PhotoEditorAction {
     case toolOptionChanged(EditorPhotoToolOption?)
     
     case brushBeginDraw
-    case brushUndo
+    case undo
+    case redo
     case brushChangeColor(UIColor)
-    case brushFinishDraw([BrushData])
+    case brushFinishDraw(DrawnPath)
     
     case mosaicBeginDraw
-    case mosaicUndo
     case mosaicChangeImage(Int)
-    case mosaicFinishDraw([MosaicData])
+    case mosaicFinishDraw(Int, DrawnPath)
     
     case cropUpdateOption(EditorCropOption)
     case cropRotate
@@ -32,8 +32,8 @@ enum PhotoEditorAction {
     case cropFinish(CropData)
     
     case textWillBeginEdit(TextData)
-    case textBringToFront(TextData)
     case textWillBeginMove(TextData)
+    case textCancelMove
     case textDidFinishMove(data: TextData, delete: Bool)
     case textCancel
     case textDone(TextData)

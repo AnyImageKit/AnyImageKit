@@ -283,6 +283,46 @@ final class PhotoEditorRotationUITests: XCTestCase {
         return (app, portrait, landscape)
     }
 
+    func testHistoryControls() {
+        let (app, _, _) = openEditor()
+        let undo = app.buttons["Undo"]
+        let redo = app.buttons["Redo"]
+        func capture(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        XCTAssertFalse(undo.isEnabled)
+        XCTAssertFalse(redo.isEnabled)
+        capture("Initial")
+        app.buttons["Brush"].tap()
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.45))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.55))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        XCTAssertTrue(undo.isEnabled)
+        XCTAssertFalse(redo.isEnabled)
+        capture("Brush")
+        app.buttons["Mosaic"].tap()
+        end.press(forDuration: 0.1, thenDragTo: start)
+        undo.tap()
+        XCTAssertTrue(undo.isEnabled)
+        XCTAssertTrue(redo.isEnabled)
+        capture("Both")
+        app.buttons["Crop"].tap()
+        XCTAssertTrue(app.buttons["Reset"].waitForExistence(timeout: 5))
+        XCTAssertFalse(undo.exists)
+        capture("Crop")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(redo.waitForExistence(timeout: 5))
+        redo.tap()
+        XCTAssertFalse(redo.isEnabled)
+        undo.tap()
+        undo.tap()
+        XCTAssertFalse(undo.isEnabled)
+        XCTAssertTrue(redo.isEnabled)
+    }
+
     func testCancelRestoresSelectedRatio() {
         let (app, _, _) = openEditor()
         let crop = app.buttons["Crop"]

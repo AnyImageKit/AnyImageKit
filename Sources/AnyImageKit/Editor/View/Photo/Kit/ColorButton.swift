@@ -33,6 +33,13 @@ final class ColorButton: UIButton {
         setupView()
     }
     
+    func setColorSelected(_ selected: Bool) {
+        isSelected = selected
+        let scale: CGFloat = selected ? 1.25 : 1
+        colorView.transform = CGAffineTransform(scaleX: scale, y: scale)
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         colorView.layer.borderWidth = isSelected ? borderWidth * 1.5 : borderWidth

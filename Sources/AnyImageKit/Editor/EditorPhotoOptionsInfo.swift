@@ -10,6 +10,8 @@ import UIKit
 
 public struct EditorPhotoOptionsInfo {
     
+    internal var session: PhotoEditingStack.Session?
+
     /// Theme
     public var theme: EditorTheme = .init()
     
@@ -24,7 +26,7 @@ public struct EditorPhotoOptionsInfo {
     ///
     /// For iOS 14 and later, the last color element will use dynamic color(UIColorWell) instead of static color.
     ///
-    /// For the 320pt screen, the last color element will be hidden automatically.
+    /// Options scroll horizontally when they exceed the available width.
     ///
     /// - Default: [white, black, red, yellow, green, blue, purple]
     public var brushColors: [EditorBrushColorOption] = EditorBrushColorOption.allCases
@@ -116,7 +118,7 @@ public struct EditorPhotoOptionsInfo {
     /// Setting the cache identifier will cache the edit records.
     /// The next time you open the editor, it will load the edit records and restore it.
     ///
-    /// If you try to edit a photo from the ImagePicker, you will see that the last edited content can be undo, which means that the editor has restored the last edit records.
+    /// Standalone editors restore the last saved edit. Picker keeps drafts and undo history in memory per asset.
     ///
     /// Use `ImageEditorCache` to remove cache.
     ///

@@ -49,19 +49,12 @@ open class ImagePickerController: AnyImageNavigationController {
     
     deinit {
         removeNotifications()
-        #if ANYIMAGEKIT_ENABLE_EDITOR
-        ImageEditorCache.clearDiskCache()
-        #endif
         manager.clearAll()
     }
     
     open override func viewDidLoad() {
         super.viewDidLoad()
         addNotifications()
-        
-        #if ANYIMAGEKIT_ENABLE_EDITOR
-        ImageEditorCache.clearDiskCache()
-        #endif
     }
     
     open override func viewDidLayoutSubviews() {

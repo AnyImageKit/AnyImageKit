@@ -22,6 +22,8 @@ final class CropLayerView: UIView {
     /// 用于裁剪后把其他区域以黑色layer盖住
     private(set) lazy var cropLayer: CAShapeLayer = {
         let layer = CAShapeLayer()
+        // Only explicit crop transitions should animate the mask.
+        layer.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull()]
         layer.frame = bounds
         layer.fillRule = .evenOdd
         layer.fillColor = UIColor.black.cgColor

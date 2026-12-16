@@ -27,6 +27,7 @@
 "LOADING" = "Yükleniyor";
 "RELOAD" = "Yeniden Yükle";
 
+"REDO" = "Yinele";
 "UNDO" = "Geri Al";
 "PLAY" = "Oynat";
 "PAUSE" = "Duraklat";

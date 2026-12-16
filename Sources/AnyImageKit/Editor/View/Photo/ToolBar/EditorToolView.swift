@@ -73,6 +73,45 @@ final class EditorToolView: UIView {
         return view
     }()
     
+    private(set) lazy var cancelButton: UIButton = {
+        let button = UIButton(type: .system)
+        button.setTitle(options.theme[string: .cancel], for: .normal)
+        button.setTitleColor(.white, for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 16)
+        button.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 12)
+        button.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
+        return button
+    }()
+    private(set) lazy var undoButton = historyButton(redo: false)
+    private(set) lazy var redoButton = historyButton(redo: true)
+
+    private func historyButton(redo: Bool) -> UIButton {
+        let button = UIButton(type: .system)
+        let icon = options.theme[icon: .photoToolUndo]
+        button.setImage(redo ? icon?.withHorizontallyFlippedOrientation() : icon, for: .normal)
+        button.contentEdgeInsets = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        button.imageView?.contentMode = .scaleAspectFit
+        button.tintColor = .white
+        button.isEnabled = false
+        button.accessibilityLabel = options.theme[string: redo ? .redo : .undo]
+        button.addTarget(self, action: #selector(historyTapped(_:)), for: .touchUpInside)
+        return button
+    }
+
+    func setHistory(undo: Bool, redo: Bool, hidden: Bool) {
+        undoButton.isEnabled = undo
+        redoButton.isEnabled = redo
+        undoButton.isHidden = hidden
+        redoButton.isHidden = hidden
+        cancelButton.isHidden = hidden
+    }
+
+    @objc private func cancelTapped() { context.action(.back) }
+
+    @objc private func historyTapped(_ button: UIButton) {
+        context.action(button === undoButton ? .undo : .redo)
+    }
+
     /// Context
     private let context: PhotoEditorContext
     /// 配置项
@@ -98,6 +137,9 @@ final class EditorToolView: UIView {
         addSubview(cropToolView)
         addSubview(mosaicToolView)
         addSubview(doneButton)
+        addSubview(cancelButton)
+        addSubview(undoButton)
+        addSubview(redoButton)
         
         topCoverView.snp.makeConstraints { maker in
             maker.top.left.right.equalToSuperview()
@@ -112,33 +154,50 @@ final class EditorToolView: UIView {
             maker.bottom.left.right.equalToSuperview()
         }
         editOptionsView.snp.makeConstraints { maker in
-            maker.leading.equalTo(safeAreaLayoutGuide)
-            maker.trailing.equalTo(doneButton.snp.leading).offset(-20).priority(.low)
-            if #available(iOS 11.0, *) {
-                maker.bottom.equalTo(safeAreaLayoutGuide).offset(-14)
-            } else {
-                maker.bottom.equalToSuperview().offset(-14)
-            }
-            maker.height.equalTo(50)
+            maker.leading.equalTo(safeAreaLayoutGuide).inset(20)
+            maker.trailing.lessThanOrEqualTo(doneButton.snp.leading).offset(-8)
+            maker.bottom.lessThanOrEqualTo(safeAreaLayoutGuide)
+            maker.bottom.lessThanOrEqualToSuperview().inset(20)
+            maker.bottom.equalToSuperview().inset(20).priority(999)
+            maker.height.equalTo(48)
         }
         brushToolView.snp.makeConstraints { maker in
             maker.leading.trailing.equalTo(safeAreaLayoutGuide)
-            maker.bottom.equalTo(editOptionsView.snp.top).offset(-10)
-            maker.height.equalTo(40)
+            maker.bottom.equalTo(editOptionsView.snp.top).offset(-16)
+            maker.height.equalTo(44)
         }
         mosaicToolView.snp.makeConstraints { maker in
             maker.edges.equalTo(brushToolView)
         }
         cropToolView.snp.makeConstraints { maker in
             maker.leading.trailing.equalTo(safeAreaLayoutGuide)
-            maker.bottom.equalTo(editOptionsView).offset(15)
+            maker.bottom.equalTo(safeAreaLayoutGuide).offset(1)
             maker.height.equalTo(40+10+60)
         }
         doneButton.snp.makeConstraints { maker in
             maker.centerY.equalTo(editOptionsView)
-            maker.trailing.equalTo(safeAreaLayoutGuide).offset(-20)
+            maker.trailing.equalTo(safeAreaLayoutGuide).inset(24)
         }
-        
+        cancelButton.snp.makeConstraints { maker in
+            maker.top.greaterThanOrEqualTo(safeAreaLayoutGuide)
+            maker.top.equalToSuperview().offset(24).priority(999)
+            maker.height.equalTo(48)
+            maker.leading.equalTo(safeAreaLayoutGuide).inset(12)
+        }
+        undoButton.snp.makeConstraints { maker in
+            maker.centerY.equalTo(cancelButton)
+            maker.trailing.equalTo(redoButton.snp.leading).offset(-8)
+            maker.width.height.equalTo(44)
+        }
+        redoButton.snp.makeConstraints { maker in
+            maker.centerY.equalTo(cancelButton)
+            maker.trailing.equalTo(safeAreaLayoutGuide).inset(24)
+            maker.width.height.equalTo(44)
+        }
+
+        options.theme.buttonConfiguration[.cancel]?.configuration(cancelButton)
+        options.theme.buttonConfiguration[.undo]?.configuration(undoButton)
+        options.theme.buttonConfiguration[.redo]?.configuration(redoButton)
         options.theme.buttonConfiguration[.done]?.configuration(doneButton)
     }
 }
@@ -206,9 +265,6 @@ extension EditorToolView: EditorBrushToolViewDelegate {
         context.action(.brushChangeColor(color))
     }
     
-    func brushToolViewUndoButtonTapped(_ brushToolView: EditorBrushToolView) {
-        context.action(.brushUndo)
-    }
 }
 
 // MARK: - EditorMosaicToolViewDelegate
@@ -218,9 +274,6 @@ extension EditorToolView: EditorMosaicToolViewDelegate {
         context.action(.mosaicChangeImage(idx))
     }
     
-    func mosaicToolViewUndoButtonTapped(_ mosaicToolView: EditorMosaicToolView) {
-        context.action(.mosaicUndo)
-    }
 }
 
 // MARK: - EditorCropToolViewDelegate
@@ -266,12 +319,67 @@ extension EditorToolView {
         if isHidden || !isUserInteractionEnabled || alpha < 0.01 {
             return nil
         }
-        let subViews = [editOptionsView, brushToolView, cropToolView, mosaicToolView, doneButton]
+        let subViews = [editOptionsView, brushToolView, cropToolView, mosaicToolView, doneButton, cancelButton, undoButton, redoButton]
         for subView in subViews {
             if let hitView = subView.hitTest(subView.convert(point, from: self), with: event) {
                 return hitView
             }
         }
         return nil
+    }
+}
+
+private final class EditorOptionScrollView: UIScrollView {
+    private let fade: CAGradientLayer = {
+        let gradient = CAGradientLayer()
+        gradient.colors = [UIColor.white.cgColor, UIColor.clear.cgColor]
+        gradient.actions = ["position": NSNull(), "bounds": NSNull(), "startPoint": NSNull(), "endPoint": NSNull()]
+        return gradient
+    }()
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let remaining = contentSize.width - bounds.maxX
+        guard bounds.width > 0, contentSize.width > bounds.width, remaining > 0 else {
+            layer.mask = nil
+            return
+        }
+
+        // Match the thumbnail preview's 40–15 pt fade, easing it out at the last item.
+        let shift = max(0, 40 - remaining)
+        fade.frame = bounds
+        fade.startPoint = CGPoint(x: 1 - (40 - shift) / bounds.width, y: 0.5)
+        fade.endPoint = CGPoint(x: 1 - (15 - shift) / bounds.width, y: 0.5)
+        if layer.mask !== fade { layer.mask = fade }
+    }
+}
+
+extension UIView {
+    func installOptionStrip(_ controls: [UIControl], spacing: CGFloat, width: CGFloat, after fixedView: UIView? = nil) {
+        let scroll = EditorOptionScrollView()
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.contentInsetAdjustmentBehavior = .never
+        addSubview(scroll)
+        scroll.snp.makeConstraints { make in
+            make.top.bottom.trailing.equalToSuperview()
+            if let fixedView = fixedView {
+                make.leading.equalTo(fixedView.snp.trailing)
+            } else {
+                make.leading.equalToSuperview()
+            }
+        }
+        let row = UIStackView(arrangedSubviews: controls)
+        row.spacing = spacing
+        row.alignment = .center
+        scroll.addSubview(row)
+        row.snp.makeConstraints { make in
+            make.top.bottom.equalTo(scroll.contentLayoutGuide)
+            make.leading.equalTo(scroll.contentLayoutGuide).inset(fixedView == nil ? 20 : 12)
+            make.trailing.equalTo(scroll.contentLayoutGuide).inset(12)
+            make.height.equalTo(scroll.frameLayoutGuide)
+        }
+        controls.forEach { control in
+            control.snp.makeConstraints { $0.width.height.equalTo(width) }
+        }
     }
 }

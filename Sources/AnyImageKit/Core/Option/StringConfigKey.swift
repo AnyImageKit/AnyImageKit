@@ -40,6 +40,7 @@ extension StringConfigKey {
     public static let loading     = StringConfigKey(rawValue: "LOADING")
     public static let reload      = StringConfigKey(rawValue: "RELOAD")
     
+    public static let redo        = StringConfigKey(rawValue: "REDO")
     public static let undo        = StringConfigKey(rawValue: "UNDO")
     public static let play        = StringConfigKey(rawValue: "PLAY")
     public static let pause       = StringConfigKey(rawValue: "PAUSE")
