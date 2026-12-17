@@ -49,25 +49,21 @@ final class PhotoEditorContentView: UIView {
     private let cornerFrame = CGRect(x: 0, y: 0, width: 40, height: 40)
     private(set) lazy var topLeftCorner: CropCornerView = {
         let view = CropCornerView(frame: cornerFrame, color: .white, position: .topLeft)
-        view.alpha = 0
         view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(panCropCorner(_:))))
         return view
     }()
     private(set) lazy var topRightCorner: CropCornerView = {
         let view = CropCornerView(frame: cornerFrame, color: .white, position: .topRight)
-        view.alpha = 0
         view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(panCropCorner(_:))))
         return view
     }()
     private(set) lazy var bottomLeftCorner: CropCornerView = {
         let view = CropCornerView(frame: cornerFrame, color: .white, position: .bottomLeft)
-        view.alpha = 0
         view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(panCropCorner(_:))))
         return view
     }()
     private(set) lazy var bottomRightCorner: CropCornerView = {
         let view = CropCornerView(frame: cornerFrame, color: .white, position: .bottomRight)
-        view.alpha = 0
         view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(panCropCorner(_:))))
         return view
     }()

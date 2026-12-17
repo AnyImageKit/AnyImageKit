@@ -14,7 +14,7 @@ protocol EditorBrushToolViewDelegate: AnyObject {
     
 }
 
-final class EditorBrushToolView: UIView {
+final class EditorBrushToolView: EditorPaletteView {
     
     weak var delegate: EditorBrushToolViewDelegate?
     
@@ -57,7 +57,7 @@ final class EditorBrushToolView: UIView {
         for (idx, option) in colorOptions.enumerated() {
             colorButtons.append(createColorButton(by: option, idx: idx))
         }
-        installOptionStrip(colorButtons, spacing: spacing, width: buttonWidth)
+        installOptionStrip(colorButtons, spacing: spacing, width: buttonWidth, scroll: scroll)
         updateSelection()
     }
 

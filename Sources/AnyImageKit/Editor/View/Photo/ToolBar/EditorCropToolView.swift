@@ -57,20 +57,22 @@ final class EditorCropToolView: UIView {
         layout.minimumLineSpacing = 15
         layout.scrollDirection = .horizontal
         layout.itemSize = CGSize(width: 40, height: 40)
-        let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        let view = CropRatioCollectionView(frame: .zero, collectionViewLayout: layout)
         view.backgroundColor = .clear
+        view.accessibilityIdentifier = "EditorCropRatios"
         view.showsHorizontalScrollIndicator = false
         view.registerCell(EditorCropOptionCell.self)
-        view.contentInset = UIEdgeInsets(top: 0, left: options.rotationDirection == .turnOff ? 20 : 0, bottom: 0, right: 20)
+        view.contentInsetAdjustmentBehavior = .never
+        view.contentInset = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
         view.dataSource = self
         view.delegate = self
         return view
     }()
-    private lazy var line: UIView = {
-        let view = UIView(frame: .zero)
-        view.backgroundColor = UIColor.white.withAlphaComponent(0.2)
-        return view
-    }()
+    private let ratios = UIView()
+    var regular = false {
+        didSet { if regular != oldValue { setNeedsLayout() } }
+    }
+
     private(set) lazy var cancelButton: UIButton = {
         let view = UIButton(type: .custom)
         view.setImage(options.theme[icon: .xMark], for: .normal)
@@ -108,61 +110,49 @@ final class EditorCropToolView: UIView {
     }
     
     private func setupView() {
-        let content = UILayoutGuide()
-        addLayoutGuide(content)
         addSubview(rotateButton)
-        addSubview(collectionView)
-        addSubview(line)
+        addSubview(ratios)
+        ratios.addSubview(collectionView)
         addSubview(cancelButton)
         addSubview(doneButton)
         addSubview(resetButton)
-        
         rotateButton.isHidden = options.rotationDirection == .turnOff
-        collectionView.isHidden = options.cropOptions.count <= 1
-        
-        rotateButton.snp.makeConstraints { maker in
-            maker.left.equalToSuperview().offset(20)
-            maker.bottom.equalTo(line.snp.top).offset(-10)
-            maker.width.height.equalTo(40)
+        ratios.isHidden = options.cropOptions.count <= 1
+        let appearance = options.appearance
+        for view in [cancelButton, resetButton, rotateButton, ratios] {
+            appearance.installBackground(on: view)
         }
-        collectionView.snp.makeConstraints { maker in
-            maker.top.bottom.equalTo(rotateButton)
-            if options.rotationDirection == .turnOff {
-                maker.left.equalToSuperview()
-            } else {
-                maker.left.equalTo(rotateButton.snp.right).offset(10)
-            }
-            maker.right.equalToSuperview()
-            maker.height.equalTo(40)
+        appearance.installBackground(on: doneButton, tint: options.theme[color: .primary])
+        if appearance == .liquidGlass {
+            doneButton.setImage(options.theme[icon: .checkMark]?.withRenderingMode(.alwaysTemplate), for: .normal)
+            doneButton.tintColor = .white
         }
-        content.snp.makeConstraints { maker in
-            maker.left.right.bottom.equalToSuperview()
-            maker.height.equalTo(60)
-        }
-        line.snp.makeConstraints { maker in
-            maker.top.left.right.equalTo(content)
-            maker.height.equalTo(0.5)
-        }
-        cancelButton.snp.makeConstraints { maker in
-            maker.left.equalTo(content).offset(20)
-            maker.centerY.equalTo(content)
-            maker.width.height.equalTo(40)
-        }
-        doneButton.snp.makeConstraints { maker in
-            maker.right.equalTo(content).offset(-20)
-            maker.centerY.equalTo(content)
-            maker.width.height.equalTo(40)
-        }
-        resetButton.snp.makeConstraints { maker in
-            maker.top.bottom.equalTo(content)
-            maker.centerX.equalTo(content)
-            maker.width.equalTo(60)
-        }
-        
+
         options.theme.buttonConfiguration[.cropRotation]?.configuration(rotateButton)
         options.theme.buttonConfiguration[.cropCancel]?.configuration(cancelButton)
         options.theme.buttonConfiguration[.cropReset]?.configuration(resetButton)
         options.theme.buttonConfiguration[.cropDone]?.configuration(doneButton)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let y = bounds.maxY - 48
+        cancelButton.frame = CGRect(x: 0, y: y, width: 48, height: 48)
+        doneButton.frame = CGRect(x: bounds.maxX - 48, y: y, width: 48, height: 48)
+        let resetWidth = min(120, max(68, resetButton.intrinsicContentSize.width + 28))
+        resetButton.frame = CGRect(x: regular ? 60 : bounds.midX - resetWidth / 2,
+                                   y: y, width: resetWidth, height: 48)
+        rotateButton.frame = CGRect(x: regular ? bounds.maxX - 108 : 0, y: 0, width: 48, height: 48)
+        let left = regular ? resetButton.frame.maxX + 16 : (rotateButton.isHidden ? 0 : 60)
+        let right = regular ? (rotateButton.isHidden ? doneButton : rotateButton).frame.minX - 16 : bounds.maxX
+        let width = max(0, min(right - left, CGFloat(options.cropOptions.count * 55 + 9)))
+        let x = min(right - width, max(left, bounds.midX - width / 2))
+        ratios.frame = CGRect(x: x, y: 0, width: width, height: 48)
+        let resized = collectionView.bounds.size != ratios.bounds.size
+        collectionView.frame = ratios.bounds
+        if resized, !ratios.isHidden, let selected = collectionView.indexPathsForSelectedItems?.first {
+            collectionView.scrollToItem(at: selected, at: .centeredHorizontally, animated: false)
+        }
     }
 }
 
@@ -222,5 +212,12 @@ extension EditorCropToolView: UICollectionViewDelegate {
         } else {
             collectionView.selectItem(at: IndexPath(row: currentOptionIdx, section: 0), animated: true, scrollPosition: .left)
         }
+    }
+}
+
+private final class CropRatioCollectionView: UICollectionView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateEditorEdgeFade()
     }
 }

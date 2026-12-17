@@ -265,7 +265,7 @@ final class PhotoEditorRotationUITests: XCTestCase {
     }
 
     // A device orientation change can leave the window unchanged on a foldable.
-    // Use the host app's layout in each orientation as the editor's reference.
+    // Phone editors stay in portrait even when the host allows landscape.
     private func openEditor() -> (app: XCUIApplication, portrait: CGSize, landscape: CGSize) {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -273,14 +273,66 @@ final class PhotoEditorRotationUITests: XCTestCase {
         app.launch()
         let device = XCUIDevice.shared
         device.orientation = .landscapeLeft
-        let landscape = app.windows.firstMatch.frame.size
+        // iPad can report the previous frame while the orientation animation is running.
+        func settledWindowSize() -> CGSize {
+            var last = app.windows.firstMatch.frame.size
+            var since = Date()
+            let stable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let current = app.windows.firstMatch.frame.size
+                if last != current {
+                    last = current
+                    since = Date()
+                }
+                return Date().timeIntervalSince(since) >= 0.6
+            }, object: app)
+            XCTAssertEqual(XCTWaiter.wait(for: [stable], timeout: 5), .completed)
+            return last
+        }
+        let landscape = settledWindowSize()
         device.orientation = .portrait
-        let portrait = app.windows.firstMatch.frame.size
-        app.cells.containing(.staticText, identifier: "ImageEditor").firstMatch.tap()
-        app.buttons["Open Editor"].tap()
+        let portrait = settledWindowSize()
+        let editor = app.cells.containing(.staticText, identifier: "ImageEditor").firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 10))
+        editor.tap()
+        let open = app.buttons["Open Editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
         XCTAssertTrue(app.buttons["Crop"].waitForExistence(timeout: 10))
         waitForSize(app, portrait)
-        return (app, portrait, landscape)
+        return (app, portrait, UIDevice.current.userInterfaceIdiom == .phone ? portrait : landscape)
+    }
+
+    func testAdaptiveToolbars() throws {
+        let (app, portrait, landscape) = openEditor()
+        defer { XCUIDevice.shared.orientation = .portrait }
+        func checkTools(_ size: CGSize) {
+            let brush = app.buttons["Brush"].frame
+            let crop = app.buttons["Crop"].frame
+            let done = app.buttons["Done"].frame
+            if size.width >= 740 {
+                XCTAssertEqual(brush.midX, crop.midX, accuracy: 1)
+                XCTAssertLessThan(done.midY, brush.midY)
+            } else if size.width < 600 {
+                XCTAssertEqual(brush.midY, crop.midY, accuracy: 1)
+                XCTAssertEqual(done.midY, brush.midY, accuracy: 1)
+            }
+        }
+        checkTools(portrait)
+        app.buttons["Brush"].tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        waitForSize(app, landscape)
+        checkTools(landscape)
+        XCTAssertTrue(app.buttons["Brush"].isSelected)
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "Landscape"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        app.buttons["Crop"].tap()
+        XCTAssertTrue(app.buttons["Reset"].waitForExistence(timeout: 5))
+        if landscape.width >= 600 {
+            XCTAssertLessThan(app.buttons["Reset"].frame.midY, landscape.height / 4)
+            XCTAssertEqual(app.buttons["Reset"].frame.midY, app.staticTexts["1:1"].frame.midY, accuracy: 2)
+        }
     }
 
     func testHistoryControls() {
@@ -288,7 +340,7 @@ final class PhotoEditorRotationUITests: XCTestCase {
         let undo = app.buttons["Undo"]
         let redo = app.buttons["Redo"]
         func capture(_ name: String) {
-            let attachment = XCTAttachment(screenshot: app.screenshot())
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             attachment.name = name
             attachment.lifetime = .keepAlways
             add(attachment)
@@ -312,6 +364,15 @@ final class PhotoEditorRotationUITests: XCTestCase {
         app.buttons["Crop"].tap()
         XCTAssertTrue(app.buttons["Reset"].waitForExistence(timeout: 5))
         XCTAssertFalse(undo.exists)
+        let reset = app.buttons["Reset"].frame
+        let window = app.windows.firstMatch.frame
+        if window.width < 600 {
+            XCTAssertGreaterThan(reset.midY, window.height * 0.75)
+            XCTAssertLessThan(app.staticTexts["1:1"].frame.maxY, reset.minY)
+        } else {
+            XCTAssertLessThan(reset.midY, window.height / 4)
+            XCTAssertEqual(reset.midY, app.staticTexts["1:1"].frame.midY, accuracy: 2)
+        }
         capture("Crop")
         app.buttons["Cancel"].tap()
         XCTAssertTrue(redo.waitForExistence(timeout: 5))
@@ -329,17 +390,22 @@ final class PhotoEditorRotationUITests: XCTestCase {
         let portrait = app.staticTexts["9:16"]
         let square = app.staticTexts["1:1"]
 
-        func select(_ ratio: XCUIElement) {
+        func select(_ ratio: XCUIElement, towardEnd: Bool = false) {
             // The editor ignores taps during crop entry and ratio changes.
             let selected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 if ratio.isSelected { return true }
+                if !ratio.isHittable {
+                    let ratios = app.collectionViews["EditorCropRatios"]
+                    if towardEnd { ratios.swipeLeft() } else { ratios.swipeRight() }
+                    return false
+                }
                 ratio.tap()
                 return false
             }, object: ratio)
             XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
         }
         crop.tap()
-        select(portrait)
+        select(portrait, towardEnd: true)
         app.buttons["Done"].tap()
         crop.tap()
         select(square)
@@ -359,7 +425,7 @@ final class PhotoEditorRotationUITests: XCTestCase {
 
     func testRotateWhileEnteringText() throws {
         let (app, portrait, landscape) = openEditor()
-        try XCTSkipIf(portrait == landscape, "Fixed window cannot exercise resizing")
+        try XCTSkipIf(portrait == landscape, "Covered by the fixed-window test")
         checkTextInput(app, landscape: landscape)
     }
 
@@ -370,12 +436,25 @@ final class PhotoEditorRotationUITests: XCTestCase {
         input.tap()
         let text = app.textViews.firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 5))
-        text.typeText("Hello")
+        let message = "Editing a photo on iPhone Duo"
+        text.typeText(message)
+        let initialFrame = text.frame
+        func captureText(_ name: String) {
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        captureText("Text before rotation")
         XCUIDevice.shared.orientation = .landscapeLeft
         waitForSize(app, landscape)
-        XCTAssertEqual(text.value as? String, "Hello")
-        text.typeText(" world")
-        XCTAssertEqual(text.value as? String, "Hello world")
+        XCTAssertEqual(text.value as? String, message)
+        captureText("Text after rotation before typing")
+        if initialFrame.width < 420 && text.frame.width > 600 {
+            XCTAssertLessThan(text.frame.height, initialFrame.height)
+        }
+        text.typeText(" again")
+        XCTAssertEqual(text.value as? String, message + " again")
         app.windows.firstMatch.buttons["Done"].tap()
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Crop"].isHittable)
@@ -395,7 +474,7 @@ final class PhotoEditorRotationUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         waitForSize(app, landscape)
         XCTAssertTrue(app.buttons["Reset"].isHittable)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = "Photo editor crop after device rotation"
         attachment.lifetime = .keepAlways
         add(attachment)

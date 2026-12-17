@@ -19,14 +19,16 @@ extension PhotoEditorContentView {
         return CGPoint(x: scrollView.contentSize.width * 0.5 + offsetX,
                        y: scrollView.contentSize.height * 0.5 + offsetY)
     }
+    var editorLayout: EditorLayout {
+        EditorLayout(bounds: bounds, safeArea: safeAreaInsets, options: options)
+    }
+
     /// 取图片适屏size
     var fitSize: CGSize {
         guard let image = imageView.image else { return CGSize.zero }
         let viewport = scrollView.bounds.size
         let size = image.size.reversed(!cropContext.rotateState.isPortrait)
-        let width = viewport.width > viewport.height
-            ? min(viewport.width, viewport.height * size.width / size.height)
-            : viewport.width
+        let width = editorLayout.previewWidth(for: size, in: viewport)
         return CGSize(width: width, height: size.height / size.width * width)
     }
     /// 取图片适屏frame
@@ -40,14 +42,6 @@ extension PhotoEditorContentView {
     var topMargin: CGFloat {
         if #available(iOS 11.0, *) {
             return safeAreaInsets.top
-        } else {
-            return 0
-        }
-    }
-    /// 全面屏的底部边距
-    var bottomMargin: CGFloat {
-        if #available(iOS 11.0, *) {
-            return safeAreaInsets.bottom
         } else {
             return 0
         }
@@ -66,22 +60,24 @@ extension PhotoEditorContentView {
 extension PhotoEditorContentView {
     /// 裁剪 X 的偏移量
     var cropX: CGFloat {
-        return safeAreaInsets.left + 15
+        return 15
     }
     /// 裁剪 Y 的偏移量
     var cropY: CGFloat {
+        if editorLayout.mode == .regular { return editorLayout.cropFrame.maxY + 16 }
         let topOffset: CGFloat = topMargin == 0 ? 25 : 0
         return topMargin + topOffset + 15
     }
     /// 裁剪底部的偏移量
     var cropBottomOffset: CGFloat {
-        return bottomMargin + 65 + 50
+        if editorLayout.mode == .regular { return max(24, safeAreaInsets.bottom) }
+        return bounds.maxY - editorLayout.cropFrame.minY + 16
     }
     /// 裁剪的scrollView frame
     var cropScrollViewFrame: CGRect {
         let y = cropY
         let height = max(1, bounds.height - y - cropBottomOffset)
-        let width = max(1, bounds.width - cropX - safeAreaInsets.right - 15)
+        let width = max(1, bounds.width - 2 * cropX)
         return CGRect(x: cropX, y: y, width: width, height: height)
     }
     /// 裁剪区最大的Size
@@ -91,19 +87,19 @@ extension PhotoEditorContentView {
     /// 裁剪的图片size
     var cropSize: CGSize {
         guard let image = imageView.image else { return CGSize.zero }
-        let maxSize = cropMaxSize
-        let scale: CGFloat
-        if cropContext.rotateState.isPortrait {
-            scale = image.size.height / image.size.width
-        } else {
-            scale = image.size.width / image.size.height
+        return fittedCropSize(for: image.size.reversed(!cropContext.rotateState.isPortrait))
+    }
+
+    /// Keep the crop box inside the toolbar clearance and slightly smaller than the preview.
+    func fittedCropSize(for size: CGSize) -> CGSize {
+        let available = cropMaxSize
+        var scale = min(available.width / size.width, available.height / size.height)
+        let layout = editorLayout
+        if layout.mode == .regular {
+            let previewWidth = layout.previewWidth(for: size, in: bounds.size)
+            scale = min(scale, previewWidth * 0.95 / size.width)
         }
-        let size = CGSize(width: maxSize.width, height: scale * maxSize.width)
-        if size.height > maxSize.height {
-            let scale2 = maxSize.height / size.height
-            return CGSize(width: size.width * scale2, height: maxSize.height)
-        }
-        return size
+        return size.multipliedBy(scale)
     }
     /// 裁剪的图片frame
     var cropFrame: CGRect {

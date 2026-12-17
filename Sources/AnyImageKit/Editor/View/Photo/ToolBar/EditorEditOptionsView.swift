@@ -21,6 +21,11 @@ final class EditorEditOptionsView: UIView {
     private(set) var currentOption: EditorPhotoToolOption?
     
     private let options: EditorPhotoOptionsInfo
+    private let stackView = UIStackView()
+    var axis: NSLayoutConstraint.Axis {
+        get { stackView.axis }
+        set { stackView.axis = newValue }
+    }
     private var buttons: [UIButton] = []
     
     init(frame: CGRect, options: EditorPhotoOptionsInfo) {
@@ -39,7 +44,7 @@ final class EditorEditOptionsView: UIView {
             buttons.append(button)
         }
         
-        let stackView = UIStackView(arrangedSubviews: buttons)
+        buttons.forEach(stackView.addArrangedSubview)
         stackView.axis = .horizontal
         stackView.distribution = .fillEqually
         stackView.spacing = 8
@@ -49,9 +54,6 @@ final class EditorEditOptionsView: UIView {
             maker.leading.trailing.equalToSuperview()
         }
         buttons.forEach {
-            $0.snp.makeConstraints { maker in
-                maker.width.equalTo(48).priority(749)
-            }
             options.theme.buttonConfiguration[.photoOptions(options.toolOptions[$0.tag])]?.configuration($0)
         }
     }

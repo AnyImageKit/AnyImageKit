@@ -81,11 +81,13 @@ open class ImageEditorController: AnyImageNavigationController {
     }
     
     open override var shouldAutorotate: Bool {
-        topViewController is PhotoEditorController
+        topViewController is PhotoEditorController && UIDevice.current.userInterfaceIdiom != .phone
     }
     
     open override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        if topViewController is PhotoEditorController { return .all }
+        if topViewController is PhotoEditorController {
+            return UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .all
+        }
         switch ScreenHelper.interfaceOrientation {
         case .portrait:
             return .portrait
@@ -103,6 +105,9 @@ open class ImageEditorController: AnyImageNavigationController {
     }
     
     open override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
+        if topViewController is PhotoEditorController, UIDevice.current.userInterfaceIdiom == .phone {
+            return .portrait
+        }
         return ScreenHelper.interfaceOrientation
     }
     

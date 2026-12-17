@@ -234,6 +234,7 @@ extension PhotoEditorController {
     
     /// 已经结束裁剪
     private func didEndCropping() {
+        toolView.isExitingCrop = false
         contentView.canvas.isHidden = false
         contentView.mosaic?.isHidden = false
         contentView.updateTextFrameWhenCropEnd()
@@ -378,11 +379,13 @@ extension PhotoEditorController {
                 return true
             }
             toolView.cropToolView.currentOption = stack.edit.cropData.resolvedOption(in: options.cropOptions)
+            toolView.isExitingCrop = true
             contentView.cropCancel { [weak self] (_) in
                 self?.didEndCropping()
             }
         case .cropDone:
             trackObserver?.track(event: .editorPhotoCropDone, userInfo: [:])
+            toolView.isExitingCrop = true
             contentView.cropDone { [weak self] (_) in
                 guard let self = self else { return }
                 self.didEndCropping()

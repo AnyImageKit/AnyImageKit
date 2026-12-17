@@ -22,20 +22,32 @@ final class InputTextViewController: AnyImageViewController {
     }()
     private lazy var cancelButton: UIButton = {
         let view = UIButton(type: .custom)
-        view.setTitle(options.theme[string: .cancel], for: .normal)
-        view.setTitleColor(UIColor.white, for: .normal)
-        view.titleLabel?.font = UIFont.systemFont(ofSize: 16)
+        if options.appearance == .liquidGlass {
+            view.accessibilityLabel = options.theme[string: .cancel]
+            view.setImage(options.theme[icon: .xMark], for: .normal)
+            options.appearance.installBackground(on: view)
+        } else {
+            view.setTitle(options.theme[string: .cancel], for: .normal)
+            view.setTitleColor(UIColor.white, for: .normal)
+            view.titleLabel?.font = UIFont.systemFont(ofSize: 16)
+        }
         view.addTarget(self, action: #selector(cancelButtonTapped(_:)), for: .touchUpInside)
         return view
     }()
     private lazy var doneButton: UIButton = {
         let view = UIButton(type: .custom)
-        view.layer.cornerRadius = 4
-        view.backgroundColor = options.theme[color: .primary]
-        view.setTitle(options.theme[string: .done], for: .normal)
-        view.setTitleColor(UIColor.white, for: .normal)
-        view.titleLabel?.font = UIFont.systemFont(ofSize: 16)
-        view.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 10)
+        if options.appearance == .liquidGlass {
+            view.accessibilityLabel = options.theme[string: .done]
+            view.setImage(options.theme[icon: .checkMark], for: .normal)
+            options.appearance.installBackground(on: view, tint: options.theme[color: .primary])
+        } else {
+            view.layer.cornerRadius = 4
+            view.backgroundColor = options.theme[color: .primary]
+            view.setTitle(options.theme[string: .done], for: .normal)
+            view.setTitleColor(UIColor.white, for: .normal)
+            view.titleLabel?.font = UIFont.systemFont(ofSize: 16)
+            view.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 10)
+        }
         view.addTarget(self, action: #selector(doneButtonTapped(_:)), for: .touchUpInside)
         return view
     }()
@@ -82,7 +94,8 @@ final class InputTextViewController: AnyImageViewController {
     private let vInset: CGFloat = 8
     private let hInset: CGFloat = 12
     private var isBegin: Bool = true
-    private var containerWidth: CGFloat = 0
+    private var measuredTextWidth: CGFloat = 0
+    private var keyboardOverlap: CGFloat = 0
     
     init(context: PhotoEditorContext, data: TextData, coverImage: UIImage?) {
         self.context = context
@@ -110,9 +123,14 @@ final class InputTextViewController: AnyImageViewController {
     
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let width = view.bounds.width
-        guard width > 0, width != containerWidth else { return }
-        containerWidth = width
+        // The nested text view may still have its previous width during a window resize.
+        textCoverView.layoutIfNeeded()
+        if options.appearance == .liquidGlass {
+            layoutGlassTools()
+        }
+        let width = textView.bounds.width
+        guard width > 0, width != measuredTextWidth else { return }
+        measuredTextWidth = width
 
         if isBegin {
             isBegin = false
@@ -149,20 +167,31 @@ final class InputTextViewController: AnyImageViewController {
         coverView.snp.makeConstraints { maker in
             maker.edges.equalTo(coverImageView)
         }
-        cancelButton.snp.makeConstraints { maker in
-            if #available(iOS 11.0, *) {
-                let topOffset: CGFloat = 10
-                maker.top.equalTo(view.safeAreaLayoutGuide).offset(topOffset)
-            } else {
-                maker.top.equalToSuperview().offset(30)
+        if options.appearance == .liquidGlass {
+            cancelButton.snp.makeConstraints { maker in
+                maker.top.leading.equalToSuperview().inset(24)
+                maker.width.height.equalTo(48)
             }
-            maker.leading.equalTo(view.safeAreaLayoutGuide).offset(15)
+            doneButton.snp.makeConstraints { maker in
+                maker.top.trailing.equalToSuperview().inset(24)
+                maker.width.height.equalTo(48)
+            }
+        } else {
+            cancelButton.snp.makeConstraints { maker in
+                if #available(iOS 11.0, *) {
+                    let topOffset: CGFloat = 10
+                    maker.top.equalTo(view.safeAreaLayoutGuide).offset(topOffset)
+                } else {
+                    maker.top.equalToSuperview().offset(30)
+                }
+                maker.leading.equalTo(view.safeAreaLayoutGuide).offset(15)
+            }
+            doneButton.snp.makeConstraints { maker in
+                maker.centerY.equalTo(cancelButton)
+                maker.trailing.equalTo(view.safeAreaLayoutGuide).offset(-15)
+            }
         }
-        doneButton.snp.makeConstraints { maker in
-            maker.centerY.equalTo(cancelButton)
-            maker.trailing.equalTo(view.safeAreaLayoutGuide).offset(-15)
-        }
-        layoutToolView()
+        if options.appearance == .legacy { layoutToolView() }
         textCoverView.snp.makeConstraints { maker in
             maker.top.equalTo(cancelButton.snp.bottom).offset(50)
             maker.left.right.equalToSuperview().inset(hInset)
@@ -183,6 +212,19 @@ final class InputTextViewController: AnyImageViewController {
         options.theme.buttonConfiguration[.done]?.configuration(doneButton)
     }
     
+    private func layoutGlassTools() {
+        let height: CGFloat = 40
+        let y = view.bounds.height - keyboardOverlap - 24 - height
+        if keyboardOverlap > 0, view.bounds.width >= 600, y < textCoverView.frame.maxY + vInset {
+            // In short landscape windows the keyboard leaves room for only one row of controls.
+            let width = min(toolView.preferredWidth, view.bounds.width - 2 * (24 + 48 + 12))
+            toolView.frame = CGRect(x: (view.bounds.width - width) / 2, y: cancelButton.center.y - height / 2,
+                                    width: width, height: height)
+        } else {
+            toolView.frame = CGRect(x: 24, y: y, width: max(0, view.bounds.width - 48), height: height)
+        }
+    }
+
     private func layoutToolView(buttonOffset: CGFloat = 0) {
         toolView.snp.remakeConstraints { maker in
             maker.left.right.equalToSuperview()
@@ -203,9 +245,11 @@ final class InputTextViewController: AnyImageViewController {
         return true
     }
     
-    override var shouldAutorotate: Bool { true }
+    override var shouldAutorotate: Bool { UIDevice.current.userInterfaceIdiom != .phone }
 
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .all
+    }
 
 }
 
@@ -333,8 +377,8 @@ extension InputTextViewController {
 extension InputTextViewController: UITextViewDelegate {
     
     func textViewDidChange(_ textView: UITextView) {
-        let line = CGFloat(textView.getSeparatedLines().count)
-        let height: CGFloat = max(lineHeight * line, textView.contentSize.height) + vInset * 2
+        let size = textView.sizeThatFits(CGSize(width: textView.bounds.width, height: .greatestFiniteMagnitude))
+        let height = max(lineHeight, size.height) + vInset * 2
         textCoverView.snp.updateConstraints { maker in
             maker.height.equalTo(height)
         }
@@ -392,7 +436,12 @@ extension InputTextViewController {
         let keyboardFrame = view.convert(frame, from: window.screen.coordinateSpace)
         let overlap = view.bounds.intersection(keyboardFrame)
         let offset = overlap.isNull ? 0 : overlap.height
-        layoutToolView(buttonOffset: offset)
+        if options.appearance == .liquidGlass {
+            keyboardOverlap = offset
+            view.setNeedsLayout()
+        } else {
+            layoutToolView(buttonOffset: offset)
+        }
         view.layoutIfNeeded()
     }
 }

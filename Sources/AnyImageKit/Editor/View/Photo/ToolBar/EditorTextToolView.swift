@@ -19,6 +19,8 @@ final class EditorTextToolView: UIView {
     weak var delegate: EditorTextToolViewDelegate?
     
     private var currentIdx: Int
+    private let scroll = EditorOptionScrollView()
+    var preferredWidth: CGFloat { buttonWidth + scroll.preferredLength }
     
     private lazy var textButton: UIButton = {
         let view = UIButton(type: .custom)
@@ -52,14 +54,15 @@ final class EditorTextToolView: UIView {
     private func setupView() {
         addSubview(textButton)
         textButton.snp.makeConstraints { maker in
-            maker.leading.equalToSuperview().offset(12)
+            maker.leading.equalToSuperview().offset(options.appearance == .liquidGlass ? 0 : 12)
             maker.centerY.equalToSuperview()
             maker.width.height.equalTo(buttonWidth)
         }
         options.theme.buttonConfiguration[.textSwitch]?.configuration(textButton)
 
         colorButtons = colorOptions.enumerated().map { createColorView($0.element, idx: $0.offset) }
-        installOptionStrip(colorButtons, spacing: spacing, width: buttonWidth, after: textButton)
+        scroll.fadesBothEdges = options.appearance == .liquidGlass
+        installOptionStrip(colorButtons, spacing: spacing, width: buttonWidth, scroll: scroll, after: textButton)
         updateSelection()
     }
 

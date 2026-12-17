@@ -14,7 +14,7 @@ protocol EditorMosaicToolViewDelegate: AnyObject {
     
 }
 
-final class EditorMosaicToolView: UIView {
+final class EditorMosaicToolView: EditorPaletteView {
     
     weak var delegate: EditorMosaicToolViewDelegate?
     
@@ -42,7 +42,7 @@ final class EditorMosaicToolView: UIView {
             mosaicButtons.append(createMosaicButton(option, idx: idx))
         }
         
-        installOptionStrip(mosaicButtons, spacing: spacing, width: buttonWidth)
+        installOptionStrip(mosaicButtons, spacing: spacing, width: buttonWidth, scroll: scroll)
         updateState()
     }
 

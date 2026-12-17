@@ -147,7 +147,7 @@ class EditorAPITests: XCTestCase {
             let row = try XCTUnwrap(scroll.subviews.compactMap { $0 as? UIStackView }.first)
             XCTAssertEqual(row.arrangedSubviews.count, 25)
             XCTAssertTrue(row.arrangedSubviews.allSatisfy { $0.bounds.width == $0.bounds.height })
-            XCTAssertEqual(row.frame.minX, panel === text ? 12 : 20, accuracy: 0.5)
+            XCTAssertEqual(row.frame.minX, 12, accuracy: 0.5)
             XCTAssertGreaterThan(scroll.contentSize.width, panel.bounds.width)
             XCTAssertTrue(row.arrangedSubviews.allSatisfy { !$0.isHidden })
             XCTAssertTrue(scroll.layer.mask is CAGradientLayer)
@@ -156,14 +156,18 @@ class EditorAPITests: XCTestCase {
             XCTAssertEqual(scroll.layer.mask?.frame, scroll.bounds)
             scroll.contentOffset.x = scroll.contentSize.width - scroll.bounds.width
             scroll.layoutIfNeeded()
-            XCTAssertNil(scroll.layer.mask)
+            if panel === text && options.appearance == .legacy {
+                XCTAssertNil(scroll.layer.mask)
+            } else {
+                XCTAssertEqual(scroll.layer.mask?.frame, scroll.bounds)
+            }
             let last = try XCTUnwrap(row.arrangedSubviews.last)
             XCTAssertTrue(scroll.bounds.contains(last.convert(last.bounds, to: scroll)))
             if panel === text {
                 let toggle = try XCTUnwrap(text.subviews.compactMap { $0 as? UIButton }.first)
                 XCTAssertEqual(scroll.frame.minX, toggle.frame.maxX)
                 XCTAssertTrue(try XCTUnwrap(row.arrangedSubviews[2] as? ColorButton).isSelected)
-                XCTAssertEqual(toggle.frame.minX, 12)
+                XCTAssertEqual(toggle.frame.minX, options.appearance == .liquidGlass ? 0 : 12)
             }
         }
     }
@@ -220,8 +224,10 @@ class EditorAPITests: XCTestCase {
             XCTAssertEqual(draft.edit.textCanvasWidth, 400)
             DispatchQueue.main.async {
                 XCTAssertFalse(canvas.isHidden)
-                XCTAssertEqual(canvas.textImageViews.first?.data.frame.minX, 150)
-                XCTAssertEqual(draft.edit.textCanvasWidth, 600)
+                // At 600 pt the side toolbars reserve 84 pt on each side.
+                XCTAssertEqual(canvas.imageView.bounds.width, 432, accuracy: 0.01)
+                XCTAssertEqual(canvas.textImageViews.first?.data.frame.minX, canvas.imageView.bounds.width / 4)
+                XCTAssertEqual(draft.edit.textCanvasWidth, canvas.imageView.bounds.width)
                 XCTAssertEqual(draft.edit.drawingCanvasWidth, 400)
                 root.view.frame.size.width = 500
                 root.view.layoutIfNeeded()
@@ -618,6 +624,127 @@ class EditorAPITests: XCTestCase {
     }
 
     @MainActor
+    func testPhotoAndTextEditorsLockOnlyPhoneOrientation() {
+        let editor = ImageEditorController(photo: UIImage(), options: .init(), delegate: testImageEditorControllerDelegate)
+        let input = InputTextViewController(context: PhotoEditorContext(options: .init()),
+                                            data: TextData(), coverImage: nil)
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        for controller in [editor, input] as [UIViewController] {
+            XCTAssertEqual(controller.shouldAutorotate, !phone)
+            XCTAssertEqual(controller.supportedInterfaceOrientations, phone ? .portrait : .all)
+            if phone {
+                XCTAssertEqual(controller.preferredInterfaceOrientationForPresentation, .portrait)
+            }
+        }
+    }
+
+    @MainActor
+    func testTextBackgroundReflowsWithoutTypingAfterResize() throws {
+        let data = TextData()
+        data.text = "Editing a photo on iPhone Duo"
+        let controller = InputTextViewController(context: PhotoEditorContext(options: .init()),
+                                                 data: data, coverImage: nil)
+        let view = try XCTUnwrap(controller.view)
+        let input = try XCTUnwrap(view.subviews.flatMap { $0.subviews }.compactMap { $0 as? UITextView }.first)
+        let cover = try XCTUnwrap(input.superview)
+        var narrowHeight: CGFloat = 0
+        for size in [CGSize(width: 402, height: 874), CGSize(width: 874, height: 402),
+                     CGSize(width: 466, height: 678), CGSize(width: 951, height: 669),
+                     CGSize(width: 402, height: 874)] {
+            view.frame.size = size
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+            view.layoutIfNeeded()
+            let background = try XCTUnwrap(cover.layer.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
+            let path = try XCTUnwrap(background.path)
+            let height = input.sizeThatFits(CGSize(width: input.bounds.width, height: .greatestFiniteMagnitude)).height + 16
+            XCTAssertEqual(input.text, data.text)
+            XCTAssertEqual(background.frame.height, height, accuracy: 1)
+            XCTAssertEqual(cover.bounds.height, height, accuracy: 1)
+            XCTAssertEqual(path.boundingBoxOfPath.height, height, accuracy: 1)
+            if size.width < 600 {
+                narrowHeight = height
+                XCTAssertEqual(path.boundingBoxOfPath.width, cover.bounds.width, accuracy: 1)
+            } else {
+                XCTAssertLessThan(height, narrowHeight)
+                XCTAssertLessThan(path.boundingBoxOfPath.width, cover.bounds.width)
+            }
+        }
+    }
+
+    @MainActor
+    func testTextEditorAppearanceAndMargins() throws {
+        let options = EditorPhotoOptionsInfo()
+        let controller = InputTextViewController(context: PhotoEditorContext(options: options),
+                                                 data: TextData(), coverImage: nil)
+        let view = try XCTUnwrap(controller.view)
+        view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        view.layoutIfNeeded()
+        let buttons = view.subviews.compactMap { $0 as? UIButton }
+        let cancel = try XCTUnwrap(buttons.first)
+        let done = try XCTUnwrap(buttons.last)
+        let tools = try XCTUnwrap(view.subviews.compactMap { $0 as? EditorTextToolView }.first)
+        XCTAssertFalse(tools.subviews.contains { $0 is UIVisualEffectView })
+        if options.appearance == .liquidGlass {
+            XCTAssertEqual(cancel.frame, CGRect(x: 24, y: 24, width: 48, height: 48))
+            XCTAssertEqual(done.frame, CGRect(x: 330, y: 24, width: 48, height: 48))
+            XCTAssertEqual(tools.frame, CGRect(x: 24, y: 810, width: 354, height: 40))
+            XCTAssertEqual(cancel.accessibilityLabel, options.theme[string: .cancel])
+            XCTAssertEqual(done.accessibilityLabel, options.theme[string: .done])
+            for button in buttons {
+                XCTAssertNil(button.currentTitle)
+                XCTAssertNotNil(button.currentImage)
+            }
+        } else {
+            XCTAssertEqual(cancel.currentTitle, options.theme[string: .cancel])
+            XCTAssertEqual(done.currentTitle, options.theme[string: .done])
+            XCTAssertEqual(cancel.frame.minX, 15)
+            XCTAssertEqual(done.frame.maxX, view.bounds.width - 15)
+            XCTAssertEqual(tools.frame.width, view.bounds.width)
+        }
+    }
+
+    @MainActor
+    func testEditorListsFadeBothEdgesOnlyWhenScrollable() throws {
+        var options = EditorPhotoOptionsInfo()
+        options.brushColors = Array(repeating: .custom(color: .red), count: 25)
+        options.mosaicOptions = Array(repeating: .default, count: 25)
+        let toolbar = EditorToolView(frame: CGRect(x: 0, y: 0, width: 320, height: 640),
+                                     context: PhotoEditorContext(options: options))
+        toolbar.brushToolView.isHidden = false
+        toolbar.mosaicToolView.isHidden = false
+        toolbar.cropToolView.isHidden = false
+        let ratios = try XCTUnwrap(toolbar.cropToolView.subviews.flatMap { $0.subviews }
+            .compactMap { $0 as? UICollectionView }.first)
+        for width: CGFloat in [320, 951, 320] {
+            toolbar.frame.size.width = width
+            toolbar.layoutIfNeeded()
+            for scroll in [toolbar.brushToolView.scroll, toolbar.mosaicToolView.scroll, ratios] as [UIScrollView] {
+                scroll.layoutIfNeeded()
+                if scroll === ratios && width == 951 {
+                    XCTAssertNil(scroll.layer.mask)
+                    continue
+                }
+                let vertical = width == 951
+                let end = vertical ? scroll.contentSize.height - scroll.bounds.height :
+                    scroll.contentSize.width + scroll.contentInset.right - scroll.bounds.width
+                for offset in [vertical ? 0 : -scroll.contentInset.left, end / 2, end] {
+                    scroll.contentOffset = vertical ? CGPoint(x: 0, y: offset) : CGPoint(x: offset, y: 0)
+                    scroll.layoutIfNeeded()
+                    let fade = try XCTUnwrap(scroll.layer.mask as? CAGradientLayer)
+                    XCTAssertEqual(fade.frame.size, scroll.bounds.size)
+                    XCTAssertEqual(fade.frame.minX, scroll.bounds.minX, accuracy: 0.001)
+                    XCTAssertEqual(fade.frame.minY, scroll.bounds.minY, accuracy: 0.001)
+                    XCTAssertEqual(fade.startPoint, vertical ? CGPoint(x: 0.5, y: 0) : CGPoint(x: 0, y: 0.5))
+                    XCTAssertEqual(fade.endPoint, vertical ? CGPoint(x: 0.5, y: 1) : CGPoint(x: 1, y: 0.5))
+                    let colors = try XCTUnwrap(fade.colors as? [CGColor])
+                    XCTAssertEqual(colors.map { $0.alpha }, [0, 1, 1, 0])
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testShortOptionStripHasNoFade() throws {
         let panel = EditorMosaicToolView(frame: CGRect(x: 0, y: 0, width: 402, height: 44), options: .init())
         panel.layoutIfNeeded()
@@ -628,25 +755,129 @@ class EditorAPITests: XCTestCase {
 
     @MainActor
     func testPhotoEditorToolbarLayout() {
-        for width: CGFloat in [320, 402] {
+        for width: CGFloat in [320, 402, 599] {
             let toolbar = EditorToolView(frame: CGRect(x: 0, y: 0, width: width, height: 874),
                                          context: PhotoEditorContext(options: .init()))
             toolbar.semanticContentAttribute = .forceLeftToRight
             toolbar.layoutIfNeeded()
-            XCTAssertFalse(toolbar.cancelButton.currentTitle?.isEmpty ?? true)
-            XCTAssertEqual(toolbar.cancelButton.frame.midY, toolbar.undoButton.frame.midY)
-            XCTAssertEqual(toolbar.undoButton.frame.midY, toolbar.redoButton.frame.midY)
-            XCTAssertEqual(toolbar.redoButton.frame.maxX, width - 24)
-            XCTAssertEqual(toolbar.editOptionsView.frame.minX, 20)
+            let undo = toolbar.undoButton.convert(toolbar.undoButton.bounds, to: toolbar)
+            let redo = toolbar.redoButton.convert(toolbar.redoButton.bounds, to: toolbar)
+            let inset: CGFloat = width < 350 ? 12 : 24
+            XCTAssertTrue(toolbar.cancelButton.currentImage != nil || toolbar.cancelButton.currentTitle != nil)
+            XCTAssertEqual(toolbar.cancelButton.frame.midY, undo.midY)
+            XCTAssertEqual(undo.midY, redo.midY)
+            XCTAssertEqual(redo.maxX, width - inset - 2)
+            XCTAssertEqual(toolbar.editOptionsView.frame.minX, inset)
+            XCTAssertEqual(toolbar.brushToolView.frame.minX, toolbar.editOptionsView.frame.minX)
+            XCTAssertEqual(toolbar.mosaicToolView.frame.minX, toolbar.editOptionsView.frame.minX)
             XCTAssertLessThan(toolbar.editOptionsView.frame.maxX, toolbar.doneButton.frame.minX)
             XCTAssertEqual(toolbar.editOptionsView.frame.midY, toolbar.doneButton.frame.midY)
-            XCTAssertEqual(toolbar.doneButton.frame.maxX, width - 24)
-            XCTAssertEqual(toolbar.doneButton.bounds.width, toolbar.doneButton.intrinsicContentSize.width, accuracy: 0.5)
-            XCTAssertEqual(toolbar.doneButton.bounds.height, toolbar.doneButton.intrinsicContentSize.height, accuracy: 0.5)
-            XCTAssertEqual(toolbar.undoButton.bounds.width, 44)
-            XCTAssertEqual(toolbar.redoButton.bounds.width, 44)
+            XCTAssertEqual(toolbar.doneButton.frame.maxX, width - inset)
+            XCTAssertEqual(toolbar.doneButton.currentTitle, EditorPhotoOptionsInfo().theme[string: .done])
+            XCTAssertNil(toolbar.doneButton.currentImage)
+            XCTAssertGreaterThanOrEqual(toolbar.doneButton.bounds.width, 48)
+            XCTAssertEqual(toolbar.doneButton.bounds.height, 48)
+            XCTAssertEqual(undo.width, 48)
+            XCTAssertEqual(redo.width, 48)
             XCTAssertLessThan(toolbar.brushToolView.frame.maxY, toolbar.editOptionsView.frame.minY)
-            XCTAssertGreaterThan(toolbar.brushToolView.frame.minY, toolbar.undoButton.frame.maxY)
+            XCTAssertGreaterThan(toolbar.brushToolView.frame.minY, undo.maxY)
+        }
+    }
+
+    @MainActor
+    func testCropExitShowsControlsAndBlocksTapsUntilCompletion() throws {
+        for width: CGFloat in [402, 951] {
+            for cancel in [true, false] {
+                let context = PhotoEditorContext(options: .init())
+                let toolbar = EditorToolView(frame: CGRect(x: 0, y: 0, width: width, height: 669),
+                                             context: context)
+                toolbar.layoutIfNeeded()
+                let history = try XCTUnwrap(toolbar.undoButton.superview)
+                context.didReceiveAction { [weak toolbar] action in
+                    switch action {
+                    case .cropCancel, .cropDone:
+                        toolbar?.isExitingCrop = true
+                    default:
+                        break
+                    }
+                    return true
+                }
+                toolbar.setHistory(undo: false, redo: false, hidden: true)
+                toolbar.doneButton.isEnabled = false
+                XCTAssertTrue(toolbar.editOptionsView(toolbar.editOptionsView, optionWillChange: .crop))
+                XCTAssertTrue(history.isHidden)
+                if cancel { toolbar.cropToolViewCancelButtonTapped(toolbar.cropToolView) }
+                else { toolbar.cropToolViewDoneButtonTapped(toolbar.cropToolView) }
+                // Saving the crop can refresh history before the transition finishes.
+                toolbar.setHistory(undo: false, redo: false, hidden: true)
+                XCTAssertFalse(history.isHidden)
+                XCTAssertTrue(toolbar.cropToolView.isHidden)
+                for button in [toolbar.cancelButton, toolbar.undoButton, toolbar.redoButton, toolbar.doneButton] {
+                    XCTAssertFalse(button.isHidden)
+                    XCTAssertFalse(button.isEnabled)
+                    let frame = button.convert(button.bounds, to: toolbar)
+                    XCTAssertTrue(toolbar.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil) === toolbar)
+                }
+                toolbar.isExitingCrop = false
+                toolbar.setHistory(undo: true, redo: false, hidden: false)
+                XCTAssertTrue(toolbar.cancelButton.isEnabled)
+                XCTAssertTrue(toolbar.undoButton.isEnabled)
+                XCTAssertFalse(toolbar.redoButton.isEnabled)
+                XCTAssertTrue(toolbar.hitTest(toolbar.cancelButton.center, with: nil) === toolbar.cancelButton)
+            }
+        }
+    }
+
+    @MainActor
+    func testEditorUsesWindowEdgesInLandscape() {
+        let bounds = CGRect(x: 0, y: 0, width: 667, height: 375)
+        let insets = UIEdgeInsets(top: 0, left: 62, bottom: 34, right: 44)
+        let layout = EditorLayout(bounds: bounds, safeArea: insets, options: .init())
+        XCTAssertEqual(layout.mode, .regular)
+        XCTAssertEqual(layout.area.minX, 24)
+        XCTAssertEqual(layout.area.maxX, bounds.maxX - 24)
+        XCTAssertEqual(layout.cropFrame.minX, 24)
+        XCTAssertEqual(layout.cropFrame.maxX, bounds.maxX - 24)
+        XCTAssertEqual(layout.cropFrame.minY, 24)
+        XCTAssertEqual(layout.area.maxY, bounds.maxY - insets.bottom)
+    }
+
+    @MainActor
+    func testToolbarResizesWithoutLosingPaletteOrHistory() {
+        var options = EditorPhotoOptionsInfo()
+        options.brushColors = Array(repeating: .custom(color: .red), count: 25)
+        let toolbar = EditorToolView(frame: CGRect(x: 0, y: 0, width: 430, height: 780),
+                                     context: PhotoEditorContext(options: options))
+        toolbar.setHistory(undo: true, redo: false, hidden: false)
+        let palette = toolbar.brushToolView
+        palette.isHidden = false
+        for width: CGFloat in [430, 599, 600, 1024, 430] {
+            toolbar.frame.size.width = width
+            toolbar.setNeedsLayout()
+            toolbar.layoutIfNeeded()
+            XCTAssertTrue(palette === toolbar.brushToolView)
+            XCTAssertTrue(toolbar.undoButton.isEnabled)
+            XCTAssertFalse(toolbar.redoButton.isEnabled)
+            let crop = toolbar.cropToolView
+            XCTAssertEqual(crop.frame.height, width >= 600 ? 48 : 108)
+            if width >= 600 {
+                XCTAssertEqual(crop.frame.minY, 24)
+                XCTAssertEqual(crop.cancelButton.frame.midY, crop.rotateButton.frame.midY)
+                XCTAssertLessThan(crop.resetButton.frame.maxX, crop.rotateButton.frame.minX)
+                XCTAssertEqual(toolbar.editOptionsView.frame.width, 48)
+                XCTAssertEqual(toolbar.doneButton.frame.midY, toolbar.cancelButton.frame.midY)
+                XCTAssertGreaterThan(palette.frame.minX, toolbar.bounds.midX)
+                XCTAssertGreaterThan(palette.scroll.contentSize.height, palette.bounds.height)
+                XCTAssertEqual(palette.scroll.contentSize.width, palette.bounds.width)
+            } else {
+                XCTAssertEqual(crop.frame.maxY, toolbar.bounds.maxY - 24)
+                XCTAssertLessThan(crop.rotateButton.frame.maxY, crop.resetButton.frame.minY)
+                XCTAssertEqual(crop.resetButton.frame.midX, crop.bounds.midX)
+                XCTAssertEqual(toolbar.editOptionsView.frame.height, 48)
+                XCTAssertEqual(toolbar.doneButton.frame.midY, toolbar.editOptionsView.frame.midY)
+                XCTAssertGreaterThan(palette.scroll.contentSize.width, palette.bounds.width)
+                XCTAssertEqual(palette.scroll.contentSize.height, palette.bounds.height)
+            }
         }
     }
 
@@ -662,9 +893,11 @@ class EditorAPITests: XCTestCase {
         toolbar.layoutIfNeeded()
         XCTAssertLessThan(toolbar.doneButton.frame.midX, toolbar.bounds.midX)
         XCTAssertLessThan(toolbar.redoButton.frame.maxX, toolbar.undoButton.frame.minX)
-        XCTAssertLessThan(toolbar.undoButton.frame.maxX, toolbar.cancelButton.frame.minX)
+        XCTAssertLessThan(toolbar.undoButton.convert(toolbar.undoButton.bounds, to: toolbar).maxX, toolbar.cancelButton.frame.minX)
         XCTAssertLessThan(toolbar.doneButton.frame.maxX, toolbar.editOptionsView.frame.minX)
-        XCTAssertEqual(toolbar.editOptionsView.frame.maxX, toolbar.bounds.width - 20, accuracy: 0.5)
+        XCTAssertEqual(toolbar.editOptionsView.frame.maxX, toolbar.bounds.width - 24, accuracy: 0.5)
+        XCTAssertEqual(toolbar.brushToolView.frame.maxX, toolbar.editOptionsView.frame.maxX)
+        XCTAssertEqual(toolbar.mosaicToolView.frame.maxX, toolbar.editOptionsView.frame.maxX)
     }
 
     @MainActor
@@ -722,6 +955,74 @@ class EditorAPITests: XCTestCase {
     }
 
     @MainActor
+    func testCropEntryShrinksWideAndTallPreviews() {
+        for window in [CGSize(width: 951, height: 669), CGSize(width: 834, height: 1194),
+                       CGSize(width: 402, height: 874)] {
+            for size in [CGSize(width: 320, height: 180), CGSize(width: 180, height: 240)] {
+                let image = UIGraphicsImageRenderer(size: size).image { _ in }
+                let canvas = PhotoEditorContentView(frame: CGRect(origin: .zero, size: window),
+                                                    image: image, context: PhotoEditorContext(options: .init()))
+                canvas.layoutIfNeeded()
+                let preview = canvas.imageView.frame
+                UIView.performWithoutAnimation { canvas.cropStart() }
+                let box = canvas.cropContext.cropRect
+                XCTAssertLessThan(box.width, preview.width)
+                XCTAssertLessThan(box.height, preview.height)
+                XCTAssertEqual(box.midX, window.width / 2, accuracy: 0.01)
+                XCTAssertEqual(box.width / box.height, size.width / size.height, accuracy: 0.001)
+                if window.width < 600 {
+                    XCTAssertEqual(box.width, window.width - 30, accuracy: 0.01)
+                } else {
+                    XCTAssertGreaterThanOrEqual(box.minY, canvas.editorLayout.cropFrame.maxY + 15.99)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testRegularCropTransitionDoesNotClipUncroppedImage() {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600)).image { _ in }
+        let canvas = PhotoEditorContentView(frame: CGRect(x: 0, y: 0, width: 951, height: 669),
+                                            image: image, context: PhotoEditorContext(options: .init()))
+        canvas.layoutIfNeeded()
+        let mask = canvas.cropLayerLeave
+        let preview = canvas.imageView.bounds
+        let overlay: [UIView] = [canvas.gridView, canvas.topLeftCorner, canvas.topRightCorner,
+                                 canvas.bottomLeftCorner, canvas.bottomRightCorner]
+        XCTAssertTrue(overlay.allSatisfy { $0.isHidden })
+        XCTAssertTrue(mask.superview === canvas.imageView)
+        for cancel in [true, false] {
+            canvas.cropStart()
+            XCTAssertEqual(canvas.imageView.bounds.height, preview.height * 0.95, accuracy: 0.01)
+            XCTAssertNil(mask.superview)
+            let entered = expectation(description: "Crop grid visible")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { entered.fulfill() }
+            wait(for: [entered], timeout: 2)
+            for view in overlay {
+                XCTAssertFalse(view.isHidden)
+                XCTAssertEqual(view.alpha, 1)
+                XCTAssertNil(view.layer.animation(forKey: "opacity"))
+            }
+            for layer in canvas.gridView.layer.sublayers ?? [] {
+                XCTAssertNil(layer.animation(forKey: "opacity"))
+            }
+
+            let exited = expectation(description: "Uncropped preview restored")
+            let completion: (Bool) -> Void = { _ in
+                XCTAssertFalse(mask.isHidden)
+                XCTAssertTrue(mask.superview === canvas.imageView)
+                XCTAssertEqual(mask.displayRect.size, preview.size)
+                exited.fulfill()
+            }
+            if cancel { canvas.cropCancel(completion: completion) }
+            else { canvas.cropDone(completion: completion) }
+            XCTAssertTrue(mask.isHidden)
+            XCTAssertTrue(overlay.allSatisfy { $0.isHidden })
+            wait(for: [exited], timeout: 2)
+        }
+    }
+
+    @MainActor
     func testCropCancelAnimatesBackToSavedPreview() {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300)).image { _ in }
         let canvas = PhotoEditorContentView(frame: CGRect(x: 0, y: 0, width: 430, height: 780),
@@ -767,8 +1068,11 @@ class EditorAPITests: XCTestCase {
         crop.didCrop = true
         crop.sourceRect = CGRect(x: 0.23, y: 0.14, width: 0.60, height: 0.60)
         canvas.restoreCrop(crop)
+        let croppedPreview = canvas.cropContext.cropRealRect
         canvas.cropStart()
+        XCTAssertLessThan(canvas.cropContext.cropRect.width, croppedPreview.width)
         canvas.cropReset()
+        XCTAssertLessThan(canvas.cropContext.cropRect.width, originalFrame.width)
         XCTAssertEqual(canvas.scrollView.contentOffset, .zero)
         canvas.cropDone()
 

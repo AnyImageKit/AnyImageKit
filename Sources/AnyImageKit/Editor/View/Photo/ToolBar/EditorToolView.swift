@@ -8,6 +8,44 @@
 
 import UIKit
 
+struct EditorLayout {
+    enum Mode { case compact, regular }
+
+    let mode: Mode
+    let area: CGRect
+    let cropFrame: CGRect
+
+    // Keep the fitted image clear of both side palettes, including after cropping.
+    func previewWidth(for size: CGSize, in viewport: CGSize) -> CGFloat {
+        if mode == .regular {
+            let width = max(1, area.width - 2 * (48 + 12))
+            // A narrow photo fits between the top actions in phone landscape.
+            let aspect = size.width / size.height
+            let betweenActions = max(0, area.width - 2 * (48 + 12 + 104 + 12))
+            if area.height * aspect <= betweenActions { return area.height * aspect }
+            return min(width, max(1, area.height - 120) * aspect)
+        }
+        return viewport.width > viewport.height
+            ? min(viewport.width, viewport.height * size.width / size.height)
+            : viewport.width
+    }
+
+    init(bounds: CGRect, safeArea: UIEdgeInsets, options: EditorPhotoOptionsInfo) {
+        let width = bounds.width
+        // Wide phones in landscape can also accommodate the side tools.
+        mode = width >= 600 ? .regular : .compact
+        let bottom = bounds.maxY - max(24, safeArea.bottom)
+        let side: CGFloat = width < 350 ? 12 : 24
+        let top: CGFloat = mode == .compact && width >= 390 ? 24 : max(24, safeArea.top)
+        area = CGRect(x: bounds.minX + side, y: top,
+                      width: max(0, width - side * 2), height: max(0, bottom - top))
+        let hasOptions = options.cropOptions.count > 1 || options.rotationDirection != .turnOff
+        let height: CGFloat = mode == .compact && hasOptions ? 108 : 48
+        let cropTop = mode == .regular ? area.minY : bottom - height
+        cropFrame = CGRect(x: area.minX, y: cropTop, width: area.width, height: height)
+    }
+}
+
 final class EditorToolView: UIView {
     
     var currentOption: EditorPhotoToolOption? {
@@ -82,6 +120,7 @@ final class EditorToolView: UIView {
         button.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
         return button
     }()
+    private let history = UIView()
     private(set) lazy var undoButton = historyButton(redo: false)
     private(set) lazy var redoButton = historyButton(redo: true)
 
@@ -98,12 +137,20 @@ final class EditorToolView: UIView {
         return button
     }
 
+    var isExitingCrop = false {
+        didSet {
+            cancelButton.isEnabled = !isExitingCrop
+            if isExitingCrop {
+                setHistory(undo: false, redo: false, hidden: false)
+            }
+        }
+    }
+
     func setHistory(undo: Bool, redo: Bool, hidden: Bool) {
         undoButton.isEnabled = undo
         redoButton.isEnabled = redo
-        undoButton.isHidden = hidden
-        redoButton.isHidden = hidden
-        cancelButton.isHidden = hidden
+        history.isHidden = hidden && !isExitingCrop
+        cancelButton.isHidden = hidden && !isExitingCrop
     }
 
     @objc private func cancelTapped() { context.action(.back) }
@@ -138,67 +185,76 @@ final class EditorToolView: UIView {
         addSubview(mosaicToolView)
         addSubview(doneButton)
         addSubview(cancelButton)
-        addSubview(undoButton)
-        addSubview(redoButton)
-        
-        topCoverView.snp.makeConstraints { maker in
-            maker.top.left.right.equalToSuperview()
-            if #available(iOS 11.0, *) {
-                maker.bottom.equalTo(safeAreaLayoutGuide.snp.top).offset(140)
-            } else {
-                maker.height.equalTo(140)
+        addSubview(history)
+        history.addSubview(undoButton)
+        history.addSubview(redoButton)
+
+        let appearance = options.appearance
+        if appearance == .liquidGlass {
+            cancelButton.accessibilityLabel = options.theme[string: .cancel]
+            cancelButton.setTitle(nil, for: .normal)
+            cancelButton.setImage(options.theme[icon: .xMark], for: .normal)
+            cancelButton.tintColor = .white
+            doneButton.backgroundColor = .clear
+            for view in [editOptionsView, history, cancelButton, brushToolView, mosaicToolView] {
+                appearance.installBackground(on: view)
             }
-        }
-        bottomCoverView.snp.makeConstraints { maker in
-            maker.top.equalTo(brushToolView).offset(-20)
-            maker.bottom.left.right.equalToSuperview()
-        }
-        editOptionsView.snp.makeConstraints { maker in
-            maker.leading.equalTo(safeAreaLayoutGuide).inset(20)
-            maker.trailing.lessThanOrEqualTo(doneButton.snp.leading).offset(-8)
-            maker.bottom.lessThanOrEqualTo(safeAreaLayoutGuide)
-            maker.bottom.lessThanOrEqualToSuperview().inset(20)
-            maker.bottom.equalToSuperview().inset(20).priority(999)
-            maker.height.equalTo(48)
-        }
-        brushToolView.snp.makeConstraints { maker in
-            maker.leading.trailing.equalTo(safeAreaLayoutGuide)
-            maker.bottom.equalTo(editOptionsView.snp.top).offset(-16)
-            maker.height.equalTo(44)
-        }
-        mosaicToolView.snp.makeConstraints { maker in
-            maker.edges.equalTo(brushToolView)
-        }
-        cropToolView.snp.makeConstraints { maker in
-            maker.leading.trailing.equalTo(safeAreaLayoutGuide)
-            maker.bottom.equalTo(safeAreaLayoutGuide).offset(1)
-            maker.height.equalTo(40+10+60)
-        }
-        doneButton.snp.makeConstraints { maker in
-            maker.centerY.equalTo(editOptionsView)
-            maker.trailing.equalTo(safeAreaLayoutGuide).inset(24)
-        }
-        cancelButton.snp.makeConstraints { maker in
-            maker.top.greaterThanOrEqualTo(safeAreaLayoutGuide)
-            maker.top.equalToSuperview().offset(24).priority(999)
-            maker.height.equalTo(48)
-            maker.leading.equalTo(safeAreaLayoutGuide).inset(12)
-        }
-        undoButton.snp.makeConstraints { maker in
-            maker.centerY.equalTo(cancelButton)
-            maker.trailing.equalTo(redoButton.snp.leading).offset(-8)
-            maker.width.height.equalTo(44)
-        }
-        redoButton.snp.makeConstraints { maker in
-            maker.centerY.equalTo(cancelButton)
-            maker.trailing.equalTo(safeAreaLayoutGuide).inset(24)
-            maker.width.height.equalTo(44)
+            appearance.installBackground(on: doneButton, tint: options.theme[color: .primary])
         }
 
         options.theme.buttonConfiguration[.cancel]?.configuration(cancelButton)
         options.theme.buttonConfiguration[.undo]?.configuration(undoButton)
         options.theme.buttonConfiguration[.redo]?.configuration(redoButton)
         options.theme.buttonConfiguration[.done]?.configuration(doneButton)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let layout = EditorLayout(bounds: bounds, safeArea: safeAreaInsets, options: options)
+        let area = layout.area
+        let regular = layout.mode == .regular
+        let glass = options.appearance == .liquidGlass
+        let cancelWidth = glass ? 48 : max(48, cancelButton.intrinsicContentSize.width)
+        let doneWidth = max(glass ? 68 : 48, doneButton.intrinsicContentSize.width + (glass ? 32 : 0))
+        cancelButton.frame = CGRect(x: area.minX, y: area.minY, width: cancelWidth, height: 48)
+        history.frame = CGRect(x: regular ? cancelButton.frame.maxX + 12 : area.maxX - 104,
+                               y: area.minY, width: 104, height: 48)
+        undoButton.frame = CGRect(x: 2, y: 0, width: 48, height: 48)
+        redoButton.frame = CGRect(x: 54, y: 0, width: 48, height: 48)
+        doneButton.frame = CGRect(x: area.maxX - doneWidth, y: regular ? area.minY : area.maxY - 48,
+                                  width: doneWidth, height: 48)
+        let length = CGFloat(options.toolOptions.count * 56 - 8)
+        editOptionsView.axis = regular ? .vertical : .horizontal
+        let available = regular ? area.height - 64 : area.width - doneWidth - 12
+        editOptionsView.frame = toolFrame(length: max(0, min(length, available)), area: area,
+                                         regular: regular, palette: false)
+        for strip in [brushToolView, mosaicToolView] as [EditorPaletteView] {
+            let limit = regular ? area.height - 64 : area.width
+            strip.frame = toolFrame(length: max(0, min(limit, strip.scroll.preferredLength)), area: area,
+                                    regular: regular, palette: true)
+            strip.scroll.vertical = regular
+        }
+        if effectiveUserInterfaceLayoutDirection == .rightToLeft {
+            for view in [cancelButton, history, doneButton, editOptionsView, brushToolView, mosaicToolView] {
+                view.frame.origin.x = 2 * area.midX - view.frame.maxX
+            }
+            undoButton.frame.origin.x = 54
+            redoButton.frame.origin.x = 2
+        }
+        cropToolView.regular = regular
+        cropToolView.frame = layout.cropFrame
+        topCoverView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: area.minY + 100)
+        let y = area.maxY - (regular ? 80 : 130)
+        bottomCoverView.frame = CGRect(x: 0, y: y, width: bounds.width, height: bounds.height - y)
+    }
+
+    private func toolFrame(length: CGFloat, area: CGRect, regular: Bool, palette: Bool) -> CGRect {
+        if regular {
+            return CGRect(x: palette ? area.maxX - 48 : area.minX,
+                          y: max(area.minY + 64, area.midY - length / 2), width: 48, height: length)
+        }
+        return CGRect(x: area.minX,
+                      y: area.maxY - (palette ? 108 : 48), width: length, height: 48)
     }
 }
 
@@ -319,7 +375,9 @@ extension EditorToolView {
         if isHidden || !isUserInteractionEnabled || alpha < 0.01 {
             return nil
         }
-        let subViews = [editOptionsView, brushToolView, cropToolView, mosaicToolView, doneButton, cancelButton, undoButton, redoButton]
+        // Consume taps during the transition so they cannot toggle the canvas toolbar.
+        if isExitingCrop { return bounds.contains(point) ? self : nil }
+        let subViews = [editOptionsView, brushToolView, cropToolView, mosaicToolView, doneButton, cancelButton, history]
         for subView in subViews {
             if let hitView = subView.hitTest(subView.convert(point, from: self), with: event) {
                 return hitView
@@ -329,7 +387,53 @@ extension EditorToolView {
     }
 }
 
-private final class EditorOptionScrollView: UIScrollView {
+class EditorPaletteView: UIView {
+    let scroll = EditorOptionScrollView()
+}
+
+extension UIScrollView {
+    func updateEditorEdgeFade(vertical: Bool = false) {
+        let length = vertical ? bounds.height : bounds.width
+        let content = vertical ? contentSize.height + contentInset.top + contentInset.bottom
+                               : contentSize.width + contentInset.left + contentInset.right
+        guard length > 0, content > length else {
+            layer.mask = nil
+            return
+        }
+
+        let fade = layer.mask as? CAGradientLayer ?? CAGradientLayer()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if fade.colors == nil {
+            let clear = UIColor.clear.cgColor
+            let opaque = UIColor.white.cgColor
+            fade.colors = [clear, opaque, opaque, clear]
+        }
+        if fade.bounds.size != bounds.size {
+            let edge = min(20 / length, 0.5)
+            fade.locations = [0, NSNumber(value: Double(edge)), NSNumber(value: Double(1 - edge)), 1]
+        }
+        fade.frame = bounds
+        fade.startPoint = vertical ? CGPoint(x: 0.5, y: 0) : CGPoint(x: 0, y: 0.5)
+        fade.endPoint = vertical ? CGPoint(x: 0.5, y: 1) : CGPoint(x: 1, y: 0.5)
+        if layer.mask !== fade { layer.mask = fade }
+        CATransaction.commit()
+    }
+}
+
+final class EditorOptionScrollView: UIScrollView {
+    var fadesBothEdges = true
+    let row = UIStackView()
+    var preferredLength: CGFloat = 0
+    var vertical = false {
+        didSet {
+            guard oldValue != vertical else { return }
+            row.axis = vertical ? .vertical : .horizontal
+            contentOffset = CGPoint(x: contentOffset.y, y: contentOffset.x)
+            setNeedsLayout()
+        }
+    }
+
     private let fade: CAGradientLayer = {
         let gradient = CAGradientLayer()
         gradient.colors = [UIColor.white.cgColor, UIColor.clear.cgColor]
@@ -339,8 +443,18 @@ private final class EditorOptionScrollView: UIScrollView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let remaining = contentSize.width - bounds.maxX
-        guard bounds.width > 0, contentSize.width > bounds.width, remaining > 0 else {
+        let length = vertical ? bounds.height : bounds.width
+        let inset: CGFloat = 12
+        let size = vertical ? CGSize(width: bounds.width, height: preferredLength)
+                            : CGSize(width: preferredLength, height: bounds.height)
+        if contentSize != size { contentSize = size }
+        row.frame = CGRect(origin: .zero, size: size).insetBy(dx: vertical ? 0 : inset, dy: vertical ? inset : 0)
+        if fadesBothEdges {
+            updateEditorEdgeFade(vertical: vertical)
+            return
+        }
+        let remaining = preferredLength - (vertical ? bounds.maxY : bounds.maxX)
+        guard length > 0, preferredLength > length, remaining > 0 else {
             layer.mask = nil
             return
         }
@@ -348,15 +462,17 @@ private final class EditorOptionScrollView: UIScrollView {
         // Match the thumbnail preview's 40–15 pt fade, easing it out at the last item.
         let shift = max(0, 40 - remaining)
         fade.frame = bounds
-        fade.startPoint = CGPoint(x: 1 - (40 - shift) / bounds.width, y: 0.5)
-        fade.endPoint = CGPoint(x: 1 - (15 - shift) / bounds.width, y: 0.5)
+        let start = 1 - (40 - shift) / length
+        let end = 1 - (15 - shift) / length
+        fade.startPoint = vertical ? CGPoint(x: 0.5, y: start) : CGPoint(x: start, y: 0.5)
+        fade.endPoint = vertical ? CGPoint(x: 0.5, y: end) : CGPoint(x: end, y: 0.5)
         if layer.mask !== fade { layer.mask = fade }
     }
 }
 
 extension UIView {
-    func installOptionStrip(_ controls: [UIControl], spacing: CGFloat, width: CGFloat, after fixedView: UIView? = nil) {
-        let scroll = EditorOptionScrollView()
+    func installOptionStrip(_ controls: [UIControl], spacing: CGFloat, width: CGFloat,
+                            scroll: EditorOptionScrollView = EditorOptionScrollView(), after fixedView: UIView? = nil) {
         scroll.showsHorizontalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
         addSubview(scroll)
@@ -368,17 +484,14 @@ extension UIView {
                 make.leading.equalToSuperview()
             }
         }
-        let row = UIStackView(arrangedSubviews: controls)
-        row.spacing = spacing
-        row.alignment = .center
-        scroll.addSubview(row)
-        row.snp.makeConstraints { make in
-            make.top.bottom.equalTo(scroll.contentLayoutGuide)
-            make.leading.equalTo(scroll.contentLayoutGuide).inset(fixedView == nil ? 20 : 12)
-            make.trailing.equalTo(scroll.contentLayoutGuide).inset(12)
-            make.height.equalTo(scroll.frameLayoutGuide)
-        }
-        controls.forEach { control in
+        scroll.showsVerticalScrollIndicator = false
+        scroll.preferredLength = 24 + CGFloat(controls.count) * width + CGFloat(max(0, controls.count - 1)) * spacing
+        scroll.row.spacing = spacing
+        scroll.row.distribution = .fillEqually
+        scroll.row.alignment = .center
+        scroll.addSubview(scroll.row)
+        for control in controls {
+            scroll.row.addArrangedSubview(control)
             control.snp.makeConstraints { $0.width.height.equalTo(width) }
         }
     }

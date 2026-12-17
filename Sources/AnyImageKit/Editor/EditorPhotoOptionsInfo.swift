@@ -15,18 +15,18 @@ public struct EditorPhotoOptionsInfo {
     /// Theme
     public var theme: EditorTheme = .init()
     
-    /// Tool options for the Photo Editor, displayed at the bottom of the editor.
+    /// Tool options for the Photo Editor, displayed along the bottom or leading edge.
     /// Option sorting is arranged in a given array.
     ///
     /// - Default: [brush, text, crop, mosaic]
     public var toolOptions: [EditorPhotoToolOption] = EditorPhotoToolOption.allCases
     
-    /// Colors of brush tool options, displayed at the top of the toolbar.
+    /// Colors of brush tool options, displayed above the toolbar or along the trailing edge.
     /// Option sorting is arranged in a given array.
     ///
     /// For iOS 14 and later, the last color element will use dynamic color(UIColorWell) instead of static color.
     ///
-    /// Options scroll horizontally when they exceed the available width.
+    /// Options scroll along the toolbar axis when space is limited.
     ///
     /// - Default: [white, black, red, yellow, green, blue, purple]
     public var brushColors: [EditorBrushColorOption] = EditorBrushColorOption.allCases
@@ -42,7 +42,7 @@ public struct EditorPhotoOptionsInfo {
     /// - Default: 5.0
     public var brushWidth: CGFloat = 5.0
     
-    /// Mosaic style of mosaic tool options, displayed at the top of the toolbar.
+    /// Mosaic style of mosaic tool options, displayed above the toolbar or along the trailing edge.
     /// Option sorting is arranged in a given array.
     ///
     /// You can customize your own mosaic style if you want. See `EditorMosaicOption` for more details.
@@ -159,5 +159,44 @@ extension EditorPhotoOptionsInfo {
     public var penWidth: CGFloat {
         get { brushWidth }
         set { brushWidth = newValue }
+    }
+}
+
+// Match the picker and respect the host application's compatibility mode.
+extension EditorPhotoOptionsInfo {
+    var appearance: EditorAppearance {
+        guard #available(iOS 26.0, *) else { return .legacy }
+#if compiler(>=6.4)
+        if #available(iOS 27.0, *) { return .liquidGlass }
+#endif
+        let compatibility = Bundle.main.object(forInfoDictionaryKey: "UIDesignRequiresCompatibility") as? Bool
+        return compatibility == true ? .legacy : .liquidGlass
+    }
+}
+
+enum EditorAppearance {
+    case legacy, liquidGlass
+
+    func installBackground(on view: UIView, tint: UIColor? = nil) {
+        guard #available(iOS 26.0, *), self == .liquidGlass else { return }
+        if let button = view as? UIButton {
+            var config: UIButton.Configuration = tint == nil ? .glass() : .prominentGlass()
+            config.image = button.image(for: .normal)?.withRenderingMode(.alwaysTemplate)
+            config.title = button.title(for: .normal)
+            config.baseBackgroundColor = tint
+            config.baseForegroundColor = .white
+            config.contentInsets = .zero
+            button.overrideUserInterfaceStyle = .dark
+            button.configuration = config
+            return
+        }
+        let effect = UIGlassEffect(style: .regular)
+        let glass = UIVisualEffectView(effect: effect)
+        glass.overrideUserInterfaceStyle = .dark
+        glass.cornerConfiguration = .capsule()
+        glass.isUserInteractionEnabled = false
+        glass.frame = view.bounds
+        glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(glass, at: 0)
     }
 }
