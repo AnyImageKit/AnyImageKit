@@ -8,13 +8,7 @@
 
 import UIKit
 
-struct EditorLayout {
-    enum Mode { case compact, regular }
-
-    let mode: Mode
-    let area: CGRect
-    let cropFrame: CGRect
-
+extension EditorLayout {
     // Keep the fitted image clear of both side palettes, including after cropping.
     func previewWidth(for size: CGSize, in viewport: CGSize) -> CGFloat {
         if mode == .regular {
@@ -28,21 +22,6 @@ struct EditorLayout {
         return viewport.width > viewport.height
             ? min(viewport.width, viewport.height * size.width / size.height)
             : viewport.width
-    }
-
-    init(bounds: CGRect, safeArea: UIEdgeInsets, options: EditorPhotoOptionsInfo) {
-        let width = bounds.width
-        // Wide phones in landscape can also accommodate the side tools.
-        mode = width >= 600 ? .regular : .compact
-        let bottom = bounds.maxY - max(24, safeArea.bottom)
-        let side: CGFloat = width < 350 ? 12 : 24
-        let top: CGFloat = mode == .compact && width >= 390 ? 24 : max(24, safeArea.top)
-        area = CGRect(x: bounds.minX + side, y: top,
-                      width: max(0, width - side * 2), height: max(0, bottom - top))
-        let hasOptions = options.cropOptions.count > 1 || options.rotationDirection != .turnOff
-        let height: CGFloat = mode == .compact && hasOptions ? 108 : 48
-        let cropTop = mode == .regular ? area.minY : bottom - height
-        cropFrame = CGRect(x: area.minX, y: cropTop, width: area.width, height: height)
     }
 }
 
@@ -215,23 +194,17 @@ final class EditorToolView: UIView {
         let regular = layout.mode == .regular
         let glass = options.appearance == .liquidGlass
         let cancelWidth = glass ? 48 : max(48, cancelButton.intrinsicContentSize.width)
-        let doneWidth = max(glass ? 68 : 48, doneButton.intrinsicContentSize.width + (glass ? 32 : 0))
         cancelButton.frame = CGRect(x: area.minX, y: area.minY, width: cancelWidth, height: 48)
         history.frame = CGRect(x: regular ? cancelButton.frame.maxX + 12 : area.maxX - 104,
                                y: area.minY, width: 104, height: 48)
         undoButton.frame = CGRect(x: 2, y: 0, width: 48, height: 48)
         redoButton.frame = CGRect(x: 54, y: 0, width: 48, height: 48)
-        doneButton.frame = CGRect(x: area.maxX - doneWidth, y: regular ? area.minY : area.maxY - 48,
-                                  width: doneWidth, height: 48)
-        let length = CGFloat(options.toolOptions.count * 56 - 8)
+        doneButton.frame = layout.doneFrame(intrinsicWidth: doneButton.intrinsicContentSize.width, glass: glass)
         editOptionsView.axis = regular ? .vertical : .horizontal
-        let available = regular ? area.height - 64 : area.width - doneWidth - 12
-        editOptionsView.frame = toolFrame(length: max(0, min(length, available)), area: area,
-                                         regular: regular, palette: false)
+        editOptionsView.frame = layout.optionsFrame(count: options.toolOptions.count, doneWidth: doneButton.bounds.width)
         for strip in [brushToolView, mosaicToolView] as [EditorPaletteView] {
             let limit = regular ? area.height - 64 : area.width
-            strip.frame = toolFrame(length: max(0, min(limit, strip.scroll.preferredLength)), area: area,
-                                    regular: regular, palette: true)
+            strip.frame = layout.toolFrame(length: max(0, min(limit, strip.scroll.preferredLength)), palette: true)
             strip.scroll.vertical = regular
         }
         if effectiveUserInterfaceLayoutDirection == .rightToLeft {
@@ -246,15 +219,6 @@ final class EditorToolView: UIView {
         topCoverView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: area.minY + 100)
         let y = area.maxY - (regular ? 80 : 130)
         bottomCoverView.frame = CGRect(x: 0, y: y, width: bounds.width, height: bounds.height - y)
-    }
-
-    private func toolFrame(length: CGFloat, area: CGRect, regular: Bool, palette: Bool) -> CGRect {
-        if regular {
-            return CGRect(x: palette ? area.maxX - 48 : area.minX,
-                          y: max(area.minY + 64, area.midY - length / 2), width: 48, height: length)
-        }
-        return CGRect(x: area.minX,
-                      y: area.maxY - (palette ? 108 : 48), width: length, height: 48)
     }
 }
 

@@ -304,6 +304,103 @@ class EditorAPITests: XCTestCase {
     }
     
     @MainActor
+    func testVideoControlsMatchPhotoLayoutAndRemainTappable() throws {
+        struct PendingVideo: EditorVideoResource {
+            func loadURL(completion: @escaping (Result<URL, AnyImageError>) -> Void) {}
+        }
+        let options = EditorVideoOptionsInfo()
+        let editor = ImageEditorController(video: PendingVideo(), placeholderImage: nil, options: options,
+                                           delegate: testImageEditorControllerDelegate)
+        let root = try XCTUnwrap(editor.topViewController as? VideoEditorController)
+        let view = try XCTUnwrap(root.view)
+        let tools = try XCTUnwrap(view.subviews.compactMap { $0 as? VideoEditorToolView }.first)
+        let strip = try XCTUnwrap(view.subviews.compactMap { $0 as? VideoEditorCropToolView }.first)
+        let preview = try XCTUnwrap(view.subviews.compactMap { $0 as? VideoPreview }.first)
+        let back = try XCTUnwrap(view.subviews.compactMap { $0 as? UIButton }.first)
+        let stack = try XCTUnwrap(tools.optionsView.subviews.compactMap { $0 as? UIStackView }.first)
+        let clip = try XCTUnwrap(stack.arrangedSubviews.first as? UIButton)
+        let photo = EditorToolView(frame: .zero, context: PhotoEditorContext(options: .init()))
+        XCTAssertEqual(options.appearance, EditorPhotoOptionsInfo().appearance)
+        XCTAssertEqual(tools.optionsView.subviews.contains { $0 is UIVisualEffectView }, options.appearance == .liquidGlass)
+        if #available(iOS 26, *), options.appearance == .liquidGlass {
+            XCTAssertNotNil(back.configuration)
+            XCTAssertNotNil(tools.doneButton.configuration)
+        }
+        tools.isHidden = false
+        XCTAssertTrue(tools.selectOption(.clip))
+        root.videoEditorTool(tools, optionDidChange: tools.currentOption)
+        XCTAssertFalse(strip.isHidden)
+        strip.progressView.setCropProgress(0.2...0.8)
+        strip.progressView.setProgress(0.5)
+        strip.playButton.isSelected = true
+        for rtl in [false, true] {
+            for width: CGFloat in [320, 430, 599, 600, 951, 430] {
+                let regular = width >= 600
+                view.frame = CGRect(x: 0, y: 0, width: width, height: regular ? 390 : 780)
+                photo.frame = view.bounds
+                for item in [view, tools, strip, photo] as [UIView] {
+                    item.semanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+                    item.setNeedsLayout()
+                }
+                view.layoutIfNeeded()
+                photo.layoutIfNeeded()
+                XCTAssertEqual(tools.doneButton.frame, photo.doneButton.frame)
+                XCTAssertEqual(stack.axis, regular ? .vertical : .horizontal)
+                XCTAssertEqual(tools.optionsView.bounds.size, CGSize(width: 48, height: 48))
+                XCTAssertEqual(back.frame.midX < view.bounds.midX, !rtl)
+                XCTAssertEqual(tools.optionsView.frame.midX < view.bounds.midX, !rtl)
+                XCTAssertFalse(strip.frame.intersects(tools.doneButton.frame))
+                XCTAssertFalse(strip.frame.intersects(tools.optionsView.frame))
+                XCTAssertFalse(strip.frame.intersects(preview.frame))
+                XCTAssertFalse(preview.frame.isEmpty)
+                XCTAssertTrue(strip.playButton.isSelected)
+                XCTAssertTrue(clip.isSelected)
+                XCTAssertEqual(strip.progressView.progress, 0.5)
+                XCTAssertEqual(strip.progressView.leftProgress, 0.2)
+                XCTAssertEqual(strip.progressView.rightProgress, 0.8)
+                let marker = strip.progressView.progressView
+                XCTAssertEqual(marker.convert(marker.bounds, to: strip.progressView).midX,
+                               strip.progressView.bounds.midX, accuracy: 0.5)
+                for button in [back, tools.doneButton, clip, strip.playButton] {
+                    let frame = button.convert(button.bounds, to: view)
+                    XCTAssertTrue(view.bounds.contains(frame))
+                    let hit = view.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)
+                    XCTAssertTrue(hit === button || hit?.isDescendant(of: button) == true, "\(button) at \(width)")
+                }
+                let previewHit = view.hitTest(CGPoint(x: preview.frame.midX, y: preview.frame.midY), with: nil)
+                XCTAssertTrue(previewHit === preview || previewHit?.isDescendant(of: preview) == true)
+            }
+        }
+        tools.unselectButtons()
+        root.videoEditorTool(tools, optionDidChange: tools.currentOption)
+        XCTAssertTrue(strip.isHidden)
+        XCTAssertTrue(tools.selectOption(.clip))
+        root.videoEditorTool(tools, optionDidChange: tools.currentOption)
+        XCTAssertFalse(strip.isHidden)
+        XCTAssertEqual(strip.progressView.progress, 0.5)
+    }
+
+    @MainActor
+    func testVideoTimelineReplacesThumbnailsAndResizesPlayhead() throws {
+        let timeline = VideoEditorCropProgressView(frame: .zero, options: .init())
+        timeline.setCropProgress(0.1...0.7)
+        timeline.setProgress(0.25)
+        for count in [4, 13, 4] {
+            timeline.frame = CGRect(x: 0, y: 0, width: CGFloat(count * 50 + 40), height: 50)
+            timeline.setupProgressImages(count, image: nil)
+            timeline.layoutIfNeeded()
+            let rows = timeline.subviews.compactMap { $0 as? UIStackView }
+            XCTAssertEqual(rows.count, 1)
+            let row = try XCTUnwrap(rows.first)
+            XCTAssertEqual(row.arrangedSubviews.count, count)
+            XCTAssertEqual(row.bounds.size, timeline.thumbnailSize)
+            let head = timeline.progressView
+            XCTAssertEqual(head.convert(head.bounds, to: timeline).minX,
+                           row.frame.minX + 0.1 * row.bounds.width + 0.25 * (0.6 * row.bounds.width - 5), accuracy: 0.5)
+        }
+    }
+
+    @MainActor
     func testCustomMosaicUsesCenteredAspectFill() throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -624,12 +721,14 @@ class EditorAPITests: XCTestCase {
     }
 
     @MainActor
-    func testPhotoAndTextEditorsLockOnlyPhoneOrientation() {
+    func testEditorsLockOnlyPhoneOrientation() {
         let editor = ImageEditorController(photo: UIImage(), options: .init(), delegate: testImageEditorControllerDelegate)
+        let video = ImageEditorController(video: URL(fileURLWithPath: ""), placeholderImage: nil, options: .init(),
+                                          delegate: testImageEditorControllerDelegate)
         let input = InputTextViewController(context: PhotoEditorContext(options: .init()),
                                             data: TextData(), coverImage: nil)
         let phone = UIDevice.current.userInterfaceIdiom == .phone
-        for controller in [editor, input] as [UIViewController] {
+        for controller in [editor, video, input] as [UIViewController] {
             XCTAssertEqual(controller.shouldAutorotate, !phone)
             XCTAssertEqual(controller.supportedInterfaceOrientations, phone ? .portrait : .all)
             if phone {

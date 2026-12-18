@@ -24,6 +24,11 @@ final class VideoEditorController: AnyImageViewController {
     
     private var url: URL?
     private var didAddPlayerObserver = false
+    private var progressImage: UIImage?
+    private var thumbnailGenerator: AVAssetImageGenerator?
+    private var progressImageCount = 0
+    private var isExporting = false
+    private var exportSession: AVAssetExportSession?
     
     private lazy var backButton: UIButton = {
         let view = UIButton(type: .custom)
@@ -49,8 +54,6 @@ final class VideoEditorController: AnyImageViewController {
         let view = VideoEditorCropToolView(frame: .zero, options: options)
         view.delegate = self
         view.isHidden = true
-        view.layer.cornerRadius = 5
-        view.backgroundColor = UIColor.color(hex: 0x1F1E1F)
         return view
     }()
     
@@ -66,6 +69,11 @@ final class VideoEditorController: AnyImageViewController {
         fatalError("init(coder:) has not been implemented")
     }
     
+    deinit {
+        thumbnailGenerator?.cancelAllCGImageGeneration()
+        exportSession?.cancelExport()
+    }
+    
     override func viewDidLoad() {
         super.viewDidLoad()
         setupView()
@@ -73,51 +81,40 @@ final class VideoEditorController: AnyImageViewController {
         navigationController?.navigationBar.isHidden = true
     }
     
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let layout = EditorLayout(bounds: view.bounds, safeArea: view.safeAreaInsets)
+        let area = layout.area
+        let regular = layout.mode == .regular
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        backButton.frame = CGRect(x: rtl ? area.maxX - 48 : area.minX, y: area.minY, width: 48, height: 48)
+        toolView.frame = view.bounds
+
+        // Keep time horizontal. Compact reserves another row for the tools and Done.
+        let strip = regular ? area.insetBy(dx: 60, dy: 0) : area
+        let stripBottom = area.maxY - (regular ? 0 : 60)
+        cropToolView.frame = CGRect(x: strip.minX, y: stripBottom - 50, width: strip.width, height: 50)
+        let previewTop = area.minY + 60
+        let previewBottom = cropToolView.isHidden ? stripBottom : cropToolView.frame.minY - 12
+        let preview = regular ? strip : view.bounds
+        videoPreview.frame = CGRect(x: preview.minX, y: previewTop, width: preview.width,
+                                    height: max(0, previewBottom - previewTop))
+        cropToolView.layoutIfNeeded()
+        updateProgressImageLayoutIfNeeded()
     }
-    
+
     private func setupView() {
         view.backgroundColor = .black
         view.addSubview(videoPreview)
-        view.addSubview(backButton)
         view.addSubview(toolView)
         view.addSubview(cropToolView)
-        
-        videoPreview.snp.makeConstraints { maker in
-            if #available(iOS 11.0, *) {
-                maker.top.equalTo(view.safeAreaLayoutGuide.snp.top).offset(44)
-            } else {
-                maker.top.equalToSuperview()
-            }
-            maker.left.right.equalToSuperview()
-            maker.bottom.equalTo(cropToolView.snp.top).offset(-30)
+        view.addSubview(backButton)
+
+        if options.appearance == .liquidGlass {
+            backButton.setImage(options.theme[icon: .xMark], for: .normal)
+            backButton.accessibilityLabel = options.theme[string: .cancel]
+            options.appearance.installBackground(on: backButton)
         }
-        backButton.snp.makeConstraints { maker in
-            if #available(iOS 11.0, *) {
-                let topOffset = ScreenHelper.statusBarFrame.height <= 20 ? 20 : 10
-                maker.top.equalTo(view.safeAreaLayoutGuide).offset(topOffset)
-            } else {
-                maker.top.equalToSuperview().offset(30)
-            }
-            maker.left.equalToSuperview().offset(10)
-            maker.width.height.equalTo(50)
-        }
-        toolView.snp.makeConstraints { maker in
-            if #available(iOS 11.0, *) {
-                maker.bottom.equalTo(view.safeAreaLayoutGuide.snp.bottom)
-            } else {
-                maker.bottom.equalToSuperview()
-            }
-            maker.left.right.equalToSuperview().inset(15)
-            maker.height.equalTo(45)
-        }
-        cropToolView.snp.makeConstraints { maker in
-            maker.left.right.equalToSuperview().inset(15)
-            maker.bottom.equalTo(toolView.snp.top).offset(-30)
-            maker.height.equalTo(50)
-        }
-        
         options.theme.buttonConfiguration[.back]?.configuration(backButton)
     }
     
@@ -133,11 +130,13 @@ final class VideoEditorController: AnyImageViewController {
                     if self.toolView.selectOption(.clip) {
                         self.cropToolView.isHidden = false
                     }
+                    self.view.setNeedsLayout()
                     self.getProgressImage(url: url) { [weak self] (image) in
                         guard let self else { return }
                         self.videoPreview.setThumbnail(image)
                         self.videoPreview.setupPlayer(url: url)
-                        self.setupProgressImage(url: url, image: image)
+                        self.progressImage = image
+                        self.view.setNeedsLayout()
                         self.cropToolView.progressView.setCropProgress(self.options.clipRange)
                     }
                 case .failure(let error):
@@ -161,12 +160,13 @@ final class VideoEditorController: AnyImageViewController {
 extension VideoEditorController {
     
     @objc private func backButtonTapped(_ sender: UIButton) {
+        exportSession?.cancelExport()
         delegate?.videoEditorDidCancel(self)
         trackObserver?.track(event: .editorBack, userInfo: [.page: AnyImagePage.editorVideo])
     }
     
     @objc private func doneButtonTapped(_ sender: UIButton) {
-        guard let url = url else { return }
+        guard let url = url, !isExporting else { return }
         let start = cropToolView.progressView.leftProgress
         let end = cropToolView.progressView.rightProgress
         let clipRange = start...end
@@ -177,8 +177,20 @@ extension VideoEditorController {
             trackObserver?.track(event: .editorDone, userInfo: [.page: AnyImagePage.editorVideo])
             return
         }
-        clipVideo(url: url, start: start, end: end) { [weak self] (result) in
+        if videoPreview.isPlaying {
+            videoPreview.playOrPause()
+            cropToolView.playButton.isSelected = videoPreview.isPlaying
+        }
+        isExporting = true
+        toolView.doneButton.isEnabled = false
+        view.hud.show()
+        let itemDuration = videoPreview.player?.currentItem?.duration
+        clipVideo(url: url, duration: itemDuration, start: start, end: end) { [weak self] (result) in
             guard let self = self else { return }
+            self.isExporting = false
+            self.exportSession = nil
+            self.toolView.doneButton.isEnabled = true
+            self.view.hud.hide()
             switch result {
             case .success(let url):
                 _print("Export video at \(url)")
@@ -204,11 +216,8 @@ extension VideoEditorController: VideoPreviewDelegate {
 extension VideoEditorController: VideoEditorToolViewDelegate {
     
     func videoEditorTool(_ tool: VideoEditorToolView, optionDidChange option: EditorVideoToolOption?) {
-        guard let option = option else {
-            cropToolView.isHidden = true
-            return
-        }
         cropToolView.isHidden = option != .clip
+        view.setNeedsLayout()
     }
 }
 
@@ -244,48 +253,48 @@ extension VideoEditorController {
             completion(image)
             return
         }
-        getVideoThumbnailImage(url: url, count: 1) { (_, image) in
-            DispatchQueue.main.async {
-                completion(image)
-            }
-        }
+        getVideoThumbnailImage(url: url, count: 1) { _, image in completion(image) }
     }
     
     /// 设置进度条上的缩略图
-    private func setupProgressImage(url: URL, image: UIImage) {
-        let margin: CGFloat = 15 * 2.0
-        let playButtonWidth: CGFloat = 45 + 2
-        let progressButtonWidth: CGFloat = 20 * 2.0
-        let imageSize = image.size
-        let itemSize = CGSize(width: imageSize.width * 40 / imageSize.height, height: 40)
-        let progressWidth = view.bounds.width - margin - playButtonWidth - progressButtonWidth
-        let count = Int(round(progressWidth / itemSize.width))
-        
-        cropToolView.progressView.setupProgressImages(count, image: image)
-        getVideoThumbnailImage(url: url, count: count) { (idx, image) in
-            let scale = UIScreen.main.scale
-            let resizedImage = UIImage.resize(from: image, limitSize: CGSize(width: itemSize.width * scale, height: itemSize.height * scale), isExact: true)
-            DispatchQueue.main.async { [weak self] in
-                self?.cropToolView.progressView.setProgressImage(resizedImage, idx: idx)
-            }
+    private func updateProgressImageLayoutIfNeeded() {
+        guard !cropToolView.isHidden, let url, let image = progressImage,
+              image.size.width > 0, image.size.height > 0 else { return }
+        let progress = cropToolView.progressView
+        let size = progress.thumbnailSize
+        guard size.width > 0, size.height > 0 else { return }
+        let width = max(1, image.size.width * size.height / image.size.height)
+        let count = max(1, Int((size.width / width).rounded()))
+        guard count != progressImageCount else { return }
+        progressImageCount = count
+        progress.setupProgressImages(count, image: image)
+        let scale = max(1, view.traitCollection.displayScale)
+        let limit = CGSize(width: width * scale, height: size.height * scale)
+        getVideoThumbnailImage(url: url, count: count, maximumSize: limit) { [weak progress] idx, image in
+            progress?.setProgressImage(image, idx: idx)
         }
     }
     
     /// 获取缩略图
-    private func getVideoThumbnailImage(url: URL, count: Int, completion: @escaping (Int, UIImage) -> Void) {
+    private func getVideoThumbnailImage(url: URL, count: Int, maximumSize: CGSize = .zero,
+                                        completion: @escaping (Int, UIImage) -> Void) {
+        thumbnailGenerator?.cancelAllCGImageGeneration()
         let asset = AVAsset(url: url)
-        asset.loadValuesAsynchronously(forKeys: ["duration"]) {
-            let generator = AVAssetImageGenerator(asset: asset)
-            generator.appliesPreferredTrackTransform = true
-            generator.requestedTimeToleranceAfter = .positiveInfinity
-            generator.requestedTimeToleranceBefore = .positiveInfinity
-            let seconds = asset.duration.seconds
-            let array = (1...count).map{ NSValue(time: CMTime(seconds: Double($0)*(seconds/Double(count)), preferredTimescale: 600)) }
-            var i = 0
-            generator.generateCGImagesAsynchronously(forTimes: array) { (requestedTime, cgImage, actualTime, result, error) in
-                i += 1
-                if let image = cgImage, result == .succeeded {
-                    completion(i, UIImage(cgImage: image))
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = maximumSize
+        thumbnailGenerator = generator
+        asset.loadValuesAsynchronously(forKeys: ["duration"]) { [weak self, weak generator] in
+            guard let generator, asset.duration.seconds.isFinite, asset.duration.seconds > 0 else { return }
+            let times = (0..<count).map { index in
+                NSValue(time: CMTimeMultiplyByRatio(asset.duration, multiplier: Int32(index), divisor: Int32(count)))
+            }
+            generator.generateCGImagesAsynchronously(forTimes: times) { requested, image, _, result, _ in
+                guard result == .succeeded, let image,
+                      let index = times.firstIndex(where: { $0.timeValue == requested }) else { return }
+                DispatchQueue.main.async {
+                    guard self?.thumbnailGenerator === generator else { return }
+                    completion(index, UIImage(cgImage: image))
                 }
             }
         }
@@ -314,17 +323,29 @@ extension VideoEditorController {
     }
     
     /// 剪辑视频
-    private func clipVideo(url: URL, start: CGFloat, end: CGFloat, completion: @escaping (Result<URL, Error>) -> Void) {
-        guard let duration = videoPreview.player?.currentItem?.duration else { return }
-        let asset = AVURLAsset(url: url)
-        let startTime = CMTime(seconds: duration.seconds * Double(start), preferredTimescale: duration.timescale)
-        let captureDuration = CMTime(seconds: duration.seconds * Double(end - start), preferredTimescale: duration.timescale)
-        let timeRange = CMTimeRange(start: startTime, duration: captureDuration)
-        
-        let composition = AVMutableComposition()
-        let videoComposition = addVideoComposition(composition, timeRange: timeRange, asset: asset)
-        addAudioComposition(composition, timeRange: timeRange, asset: asset)
-        exportVideo(composition, videoComposition: videoComposition, metadata: asset.metadata, completion: completion)
+    private func clipVideo(url: URL, duration itemDuration: CMTime?, start: CGFloat, end: CGFloat, completion: @escaping (Result<URL, Error>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let asset = AVURLAsset(url: url)
+            let duration: CMTime
+            if let itemDuration, itemDuration.isValid, itemDuration.seconds.isFinite, itemDuration.seconds > 0 {
+                duration = itemDuration
+            } else {
+                duration = asset.duration
+            }
+            guard duration.isValid, duration.seconds.isFinite, duration.seconds > 0 else {
+                DispatchQueue.main.async { completion(.failure(AnyImageError.invalidVideo)) }
+                return
+            }
+            let startTime = CMTime(seconds: duration.seconds * Double(start), preferredTimescale: duration.timescale)
+            let captureDuration = CMTime(seconds: duration.seconds * Double(end - start), preferredTimescale: duration.timescale)
+            let timeRange = CMTimeRange(start: startTime, duration: captureDuration)
+            
+            let composition = AVMutableComposition()
+            let videoComposition = self.addVideoComposition(composition, timeRange: timeRange, asset: asset)
+            self.addAudioComposition(composition, timeRange: timeRange, asset: asset)
+            self.exportVideo(composition, videoComposition: videoComposition, metadata: asset.metadata, completion: completion)
+        }
     }
     
     /// 增加视频轨道
@@ -378,7 +399,17 @@ extension VideoEditorController {
         FileHelper.createDirectory(at: tmpPath)
         let outputURL = URL(fileURLWithPath: filePath)
         
-        guard let exportSession = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else { return }
+        guard let exportSession = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+            DispatchQueue.main.async { completion(.failure(AnyImageError.invalidExportSession)) }
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                exportSession.cancelExport()
+                return
+            }
+            self.exportSession = exportSession
+        }
         exportSession.metadata = metadata
         exportSession.outputURL = outputURL
         exportSession.outputFileType = .mp4
@@ -389,7 +420,9 @@ extension VideoEditorController {
         
         exportSession.exportAsynchronously {
             DispatchQueue.main.async {
-                if let error = exportSession.error {
+                if exportSession.status == .cancelled {
+                    completion(.failure(AnyImageError.exportCanceled))
+                } else if let error = exportSession.error {
                     completion(.failure(error))
                 } else {
                     completion(.success(outputURL))

@@ -162,9 +162,15 @@ extension EditorPhotoOptionsInfo {
     }
 }
 
-// Match the picker and respect the host application's compatibility mode.
 extension EditorPhotoOptionsInfo {
-    var appearance: EditorAppearance {
+    var appearance: EditorAppearance { .current }
+}
+
+enum EditorAppearance {
+    case legacy, liquidGlass
+
+    // Match the picker and respect the host application's compatibility mode.
+    static var current: EditorAppearance {
         guard #available(iOS 26.0, *) else { return .legacy }
 #if compiler(>=6.4)
         if #available(iOS 27.0, *) { return .liquidGlass }
@@ -172,10 +178,6 @@ extension EditorPhotoOptionsInfo {
         let compatibility = Bundle.main.object(forInfoDictionaryKey: "UIDesignRequiresCompatibility") as? Bool
         return compatibility == true ? .legacy : .liquidGlass
     }
-}
-
-enum EditorAppearance {
-    case legacy, liquidGlass
 
     func installBackground(on view: UIView, tint: UIColor? = nil) {
         guard #available(iOS 26.0, *), self == .liquidGlass else { return }

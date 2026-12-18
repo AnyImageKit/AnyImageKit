@@ -26,8 +26,6 @@ open class ImageEditorController: AnyImageNavigationController {
     
     open weak var editorDelegate: ImageEditorControllerDelegate?
     
-    private var containerSize: CGSize = .zero
-    
     public required init() {
         super.init(nibName: nil, bundle: nil)
         self.modalPresentationStyle = .fullScreen
@@ -69,23 +67,16 @@ open class ImageEditorController: AnyImageNavigationController {
         addNotification()
     }
     
-    open override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let newSize = view.frame.size
-        if topViewController is VideoEditorController, containerSize != .zero, containerSize != newSize {
-            view.endEditing(true)
-            dismiss(animated: false, completion: nil)
-            editorDelegate?.imageEditorDidCancel(self)
-        }
-        containerSize = newSize
-    }
-    
     open override var shouldAutorotate: Bool {
-        topViewController is PhotoEditorController && UIDevice.current.userInterfaceIdiom != .phone
+        isEditingMedia && UIDevice.current.userInterfaceIdiom != .phone
     }
     
+    private var isEditingMedia: Bool {
+        topViewController is PhotoEditorController || topViewController is VideoEditorController
+    }
+
     open override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        if topViewController is PhotoEditorController {
+        if isEditingMedia {
             return UIDevice.current.userInterfaceIdiom == .phone ? .portrait : .all
         }
         switch ScreenHelper.interfaceOrientation {
@@ -105,7 +96,7 @@ open class ImageEditorController: AnyImageNavigationController {
     }
     
     open override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
-        if topViewController is PhotoEditorController, UIDevice.current.userInterfaceIdiom == .phone {
+        if isEditingMedia, UIDevice.current.userInterfaceIdiom == .phone {
             return .portrait
         }
         return ScreenHelper.interfaceOrientation

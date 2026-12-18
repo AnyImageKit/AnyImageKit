@@ -24,9 +24,10 @@ final class VideoEditorCropProgressView: UIView {
     private var clipRange: ClosedRange<CGFloat> = 0...1
     private let minClipLength: CGFloat = 0.2
     
-    public var progress: CGFloat {
-        let x = contentView.frame.origin.x + progressView.frame.origin.x
-        return x / (bounds.width - 20)
+    private(set) var progress: CGFloat = 0
+    private let handleWidth: CGFloat = 20
+    var thumbnailSize: CGSize {
+        CGSize(width: max(0, bounds.width - 2 * handleWidth), height: max(0, bounds.height - 10))
     }
     
     private var videoDuration: CGFloat = 0
@@ -42,7 +43,7 @@ final class VideoEditorCropProgressView: UIView {
         view.addGestureRecognizer(pan)
         return view
     }()
-    private lazy var progressView: UIView = {
+    private(set) lazy var progressView: UIView = {
         let view = UIView(frame: .zero)
         view.layer.cornerRadius = 2.5
         view.backgroundColor = UIColor.white
@@ -93,6 +94,7 @@ final class VideoEditorCropProgressView: UIView {
     
     /// 预览图
     private var previews: [UIImageView] = []
+    private var previewStackView: UIStackView?
     
     init(frame: CGRect, options: EditorVideoOptionsInfo) {
         self.options = options
@@ -107,7 +109,23 @@ final class VideoEditorCropProgressView: UIView {
     
     override func layoutSubviews() {
         super.layoutSubviews()
-        layout(updateProgress: false)
+        let width = thumbnailSize.width
+        let selection = (rightProgress - leftProgress) * width
+        previewStackView?.frame = CGRect(origin: CGPoint(x: handleWidth, y: 5), size: thumbnailSize)
+        contentView.frame = CGRect(x: leftProgress * width, y: 0, width: selection + handleWidth * 2, height: bounds.height)
+        leftButton.frame = CGRect(x: 0, y: 0, width: handleWidth, height: bounds.height)
+        rightButton.frame = leftButton.frame.offsetBy(dx: selection + handleWidth, dy: 0)
+        progressContentView.frame = CGRect(x: contentView.frame.minX + handleWidth, y: 0,
+                                           width: selection, height: bounds.height)
+        layoutPlayhead()
+        let isSelected = rightProgress - leftProgress != 1
+        leftButton.isSelected = isSelected
+        rightButton.isSelected = isSelected
+        contentLayer.isHidden = !isSelected
+        contentLayer.frame = contentView.bounds
+        darkLayer.frame = bounds
+        updateContentLayer()
+        updateDarkLayer()
     }
     
     private func setupView() {
@@ -122,76 +140,27 @@ final class VideoEditorCropProgressView: UIView {
         progressContentView.addSubview(timeline)
         progressContentView.addSubview(timelineLabel)
         
-        contentView.snp.makeConstraints { maker in
-            maker.top.bottom.equalToSuperview()
-            maker.left.equalToSuperview()
-            maker.right.equalToSuperview()
-        }
-        leftButton.snp.makeConstraints { maker in
-            maker.top.bottom.equalToSuperview()
-            maker.left.equalToSuperview()
-            maker.width.equalTo(20)
-        }
-        rightButton.snp.makeConstraints { maker in
-            maker.top.bottom.equalToSuperview()
-            maker.right.equalToSuperview()
-            maker.width.equalTo(20)
-        }
-        progressContentView.snp.makeConstraints { maker in
-            maker.top.bottom.equalToSuperview()
-            maker.left.equalTo(leftButton.snp.right)
-            maker.right.equalTo(rightButton.snp.left)
-        }
-        progressView.snp.makeConstraints { maker in
-            maker.top.bottom.equalToSuperview().inset(3)
-            maker.width.equalTo(5)
-            maker.left.equalToSuperview()
-        }
-        timeline.snp.makeConstraints { maker in
-            maker.bottom.equalTo(progressView.snp.top).offset(-8)
-            maker.centerX.equalTo(progressView)
-            maker.width.equalTo(1)
-            maker.height.equalTo(15)
-        }
-        timelineLabel.snp.makeConstraints { maker in
-            maker.bottom.equalTo(timeline.snp.top).offset(-8)
-            maker.centerX.equalTo(timeline)
-        }
-        
         options.theme.labelConfiguration[.videoTimeline]?.configuration(timelineLabel)
         options.theme.buttonConfiguration[.videoCropLeft]?.configuration(leftButton)
         options.theme.buttonConfiguration[.videoCropRight]?.configuration(rightButton)
     }
     
-    private func layout(updateProgress: Bool) {
-        let isSelected = rightProgress - leftProgress != 1
-        leftButton.isSelected = isSelected
-        rightButton.isSelected = isSelected
-        contentLayer.isHidden = !isSelected
-        
-        contentView.snp.updateConstraints { maker in
-            maker.left.equalToSuperview().offset(leftProgress*bounds.width)
-            maker.right.equalToSuperview().offset(-((1-rightProgress)*(bounds.width)))
-        }
-        if updateProgress {
-            progressView.snp.updateConstraints { maker in
-                maker.left.equalToSuperview()
-            }
-        }
-        contentLayer.frame = contentView.bounds
-        updateContentLayer()
-        updateDarkLayer()
+    private func layoutPlayhead() {
+        let length = rightProgress - leftProgress
+        let fraction = length > 0 ? (progress - leftProgress) / length : 0
+        let x = fraction * max(0, progressContentView.bounds.width - 5)
+        progressView.frame = CGRect(x: x, y: 3, width: 5, height: max(0, bounds.height - 6))
+        timeline.frame = CGRect(x: progressView.center.x - 0.5, y: -20, width: 1, height: 15)
+        timelineLabel.sizeToFit()
+        timelineLabel.center = CGPoint(x: timeline.center.x, y: timeline.frame.minY - 8 - timelineLabel.bounds.midY)
     }
     
     private func updateContentLayer() {
         let contentPath = UIBezierPath(roundedRect: contentView.bounds, cornerRadius: 5)
-        var rect = contentView.bounds
-        rect.origin.x += 20
-        rect.origin.y += 5
-        rect.size.width -= 40
-        rect.size.height -= 10
-        let rectPath = UIBezierPath(rect: rect)
-        contentPath.append(rectPath)
+        let rect = contentView.bounds.insetBy(dx: handleWidth, dy: 5)
+        if !rect.isNull {
+            contentPath.append(UIBezierPath(rect: rect))
+        }
         contentLayer.path = contentPath.cgPath
     }
     
@@ -207,17 +176,21 @@ final class VideoEditorCropProgressView: UIView {
 extension VideoEditorCropProgressView {
     
     public func setupProgressImages(_ count: Int, image: UIImage?) {
-        previews = (0..<count).map{ _ in UIImageView(image: image) }
+        previewStackView?.removeFromSuperview()
+        previews = (0..<count).map { _ in
+            let preview = UIImageView(image: image)
+            preview.contentMode = .scaleAspectFill
+            preview.clipsToBounds = true
+            return preview
+        }
         let stackView = UIStackView(arrangedSubviews: previews)
         stackView.spacing = 0
         stackView.axis = .horizontal
         stackView.distribution = .fillEqually
         stackView.alignment = .fill
+        previewStackView = stackView
         insertSubview(stackView, at: 0)
-        stackView.snp.makeConstraints { maker in
-            maker.top.bottom.equalToSuperview().inset(5)
-            maker.left.right.equalToSuperview().inset(20)
-        }
+        setNeedsLayout()
     }
     
     public func setProgressImage(_ image: UIImage, idx: Int) {
@@ -226,23 +199,20 @@ extension VideoEditorCropProgressView {
     }
     
     public func setProgress(_ progress: CGFloat) {
-        var progress = progress < 0 ? 0 : (progress > 1 ? 1 : progress)
-        progress = progress < leftProgress ? leftProgress : (progress > rightProgress ? rightProgress : progress)
-        let offset = (progress - leftProgress) / (rightProgress - leftProgress) * (progressContentView.frame.width - progressView.frame.width)
-        progressView.snp.updateConstraints { maker in
-            maker.left.equalToSuperview().offset(offset)
-        }
+        guard progress.isFinite else { return }
+        self.progress = min(rightProgress, max(leftProgress, progress))
         
         // Label
         if videoDuration == 0 || videoDuration.isNaN {
             videoDuration = delegate?.cropProgressDurationOfVideo(self) ?? 0.0
         }
         if videoDuration != 0 && !timeline.isHidden && !videoDuration.isNaN {
-            let time = Int(videoDuration*progress)
+            let time = Int(videoDuration * self.progress)
             let min = time / 60
             let sec = time % 60
             timelineLabel.text = String(format: "%02ld:%02ld", min, sec)
         }
+        layoutPlayhead()
     }
     
     func setCropProgress(_ range: ClosedRange<CGFloat>) {
@@ -250,7 +220,7 @@ extension VideoEditorCropProgressView {
         leftProgress = range.lowerBound
         rightProgress = range.upperBound
         setProgress(leftProgress)
-        layout(updateProgress: true)
+        setNeedsLayout()
         delegate?.cropProgress(self, didUpdate: leftProgress)
     }
 }
@@ -260,7 +230,7 @@ extension VideoEditorCropProgressView {
     
     @objc private func progressViewPan(_ pan: UIPanGestureRecognizer) {
         let point = pan.location(in: self)
-        let progress = point.x / bounds.width
+        let progress = (point.x - handleWidth) / max(1, thumbnailSize.width)
         setProgress(progress)
         if progress < leftProgress || progress > rightProgress {
             return
@@ -271,8 +241,7 @@ extension VideoEditorCropProgressView {
     
     @objc private func leftButtonPan(_ pan: UIPanGestureRecognizer) {
         let point = pan.location(in: self)
-        let x = point.x < 0 ? 0 : point.x
-        let tmpLeft = x / bounds.width
+        let tmpLeft = max(0, point.x - handleWidth / 2) / max(1, thumbnailSize.width)
 
         let clipLength = clipRange.upperBound - clipRange.lowerBound
         if clipLength == 1 {
@@ -288,15 +257,14 @@ extension VideoEditorCropProgressView {
         }
         
         setProgress(leftProgress)
-        layout(updateProgress: false)
+        setNeedsLayout()
         delegate?.cropProgress(self, didUpdate: leftProgress)
         setTimeline(hidden: pan.state != .changed)
     }
     
     @objc private func rightButtonPan(_ pan: UIPanGestureRecognizer) {
         let point = pan.location(in: self)
-        let x = point.x > bounds.width ? bounds.width : point.x
-        let tmpRight = x / bounds.width
+        let tmpRight = min(1, (point.x - 1.5 * handleWidth) / max(1, thumbnailSize.width))
 
         let clipLength = clipRange.upperBound - clipRange.lowerBound
         if clipLength == 1 {
@@ -312,7 +280,7 @@ extension VideoEditorCropProgressView {
         }
         
         setProgress(rightProgress)
-        layout(updateProgress: false)
+        setNeedsLayout()
         delegate?.cropProgress(self, didUpdate: rightProgress)
         setTimeline(hidden: pan.state != .changed)
         if pan.state == .ended || pan.state == .cancelled {

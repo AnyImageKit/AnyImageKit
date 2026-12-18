@@ -13,7 +13,7 @@ public struct EditorVideoOptionsInfo {
     /// Theme
     public var theme: EditorTheme = .init()
     
-    /// Tool options for the Video Editor, displayed at the bottom of the editor.
+    /// Tools appear along the bottom in compact windows and the leading edge in regular windows.
     /// Option sorting is arranged in a given array.
     ///
     /// - Default: [clip]
@@ -31,6 +31,10 @@ public struct EditorVideoOptionsInfo {
     public var enableDebugLog: Bool = false
 
     public init() { }
+}
+
+extension EditorVideoOptionsInfo {
+    var appearance: EditorAppearance { .current }
 }
 
 // MARK: - Deprecated

@@ -23,13 +23,14 @@ final class VideoEditorToolView: UIView {
         view.layer.cornerRadius = 2
         view.backgroundColor = options.theme[color: .primary]
         view.setTitle(options.theme[string: .done], for: .normal)
-        view.setTitleColor(UIColor.white, for: .normal)
-        view.titleLabel?.font = UIFont.systemFont(ofSize: 16)
-        view.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 10)
+        view.setTitleColor(.white, for: .normal)
+        view.titleLabel?.font = .systemFont(ofSize: 16)
+        view.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 12)
         return view
     }()
+    let optionsView = UIView()
+    private let stackView = UIStackView()
     private var buttons: [UIButton] = []
-    private let spacing: CGFloat = 25
     
     private let options: EditorVideoOptionsInfo
     
@@ -44,35 +45,56 @@ final class VideoEditorToolView: UIView {
     }
     
     private func setupView() {
+        addSubview(optionsView)
+        optionsView.addSubview(stackView)
         addSubview(doneButton)
-        doneButton.snp.makeConstraints { maker in
-            maker.centerY.equalToSuperview()
-            maker.right.equalToSuperview()
-        }
-        
-        
-        for (idx, option) in options.toolOptions.enumerated() {
-            let button = createButton(tag: idx, option: option)
-            buttons.append(button)
-        }
-        
-        let stackView = UIStackView(arrangedSubviews: buttons)
-        stackView.spacing = spacing
+
+        optionsView.isHidden = options.toolOptions.isEmpty
+        stackView.spacing = 8
         stackView.axis = .horizontal
         stackView.alignment = .fill
         stackView.distribution = .fillEqually
-        addSubview(stackView)
-        stackView.snp.makeConstraints { maker in
-            maker.top.left.bottom.equalToSuperview()
+        for (idx, option) in options.toolOptions.enumerated() {
+            let button = createButton(tag: idx, option: option)
+            buttons.append(button)
+            stackView.addArrangedSubview(button)
+            options.theme.buttonConfiguration[.videoOptions(option)]?.configuration(button)
         }
-        buttons.forEach {
-            $0.snp.makeConstraints { maker in
-                maker.width.height.equalTo(stackView.snp.height)
-            }
-            options.theme.buttonConfiguration[.videoOptions(options.toolOptions[$0.tag])]?.configuration($0)
+        let appearance = options.appearance
+        if appearance == .liquidGlass {
+            doneButton.backgroundColor = .clear
+            appearance.installBackground(on: optionsView)
+            appearance.installBackground(on: doneButton, tint: options.theme[color: .primary])
         }
-        
         options.theme.buttonConfiguration[.done]?.configuration(doneButton)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let layout = EditorLayout(bounds: bounds, safeArea: safeAreaInsets)
+        let area = layout.area
+        doneButton.frame = layout.doneFrame(intrinsicWidth: doneButton.intrinsicContentSize.width,
+                                            glass: options.appearance == .liquidGlass)
+        optionsView.frame = layout.optionsFrame(count: buttons.count, doneWidth: doneButton.bounds.width)
+        stackView.axis = layout.mode == .regular ? .vertical : .horizontal
+        stackView.frame = optionsView.bounds
+
+        if effectiveUserInterfaceLayoutDirection == .rightToLeft {
+            optionsView.frame.origin.x = 2 * area.midX - optionsView.frame.maxX
+            doneButton.frame.origin.x = 2 * area.midX - doneButton.frame.maxX
+        }
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if isHidden || !isUserInteractionEnabled || alpha < 0.01 {
+            return nil
+        }
+        for subView in [optionsView, doneButton] {
+            if let hitView = subView.hitTest(subView.convert(point, from: self), with: event) {
+                return hitView
+            }
+        }
+        return nil
     }
     
     private func createButton(tag: Int, option: EditorVideoToolOption) -> UIButton {

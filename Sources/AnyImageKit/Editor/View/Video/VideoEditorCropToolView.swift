@@ -18,6 +18,7 @@ protocol VideoEditorCropToolViewDelegate: AnyObject {
 final class VideoEditorCropToolView: UIView {
     
     public weak var delegate: VideoEditorCropToolViewDelegate?
+    private let playback = UIView()
     private let options: EditorVideoOptionsInfo
     
     private(set) lazy var playButton: UIButton = {
@@ -26,11 +27,6 @@ final class VideoEditorCropToolView: UIView {
         view.setImage(options.theme[icon: .videoPauseFill], for: .selected)
         view.addTarget(self, action: #selector(playButtonTapped(_:)), for: .touchUpInside)
         view.accessibilityLabel = options.theme[string: .play] + options.theme[string: .pause]
-        return view
-    }()
-    private lazy var splitLine: UIView = {
-        let view = UIView(frame: .zero)
-        view.backgroundColor = UIColor.black
         return view
     }()
     private(set) lazy var progressView: VideoEditorCropProgressView = {
@@ -50,25 +46,22 @@ final class VideoEditorCropToolView: UIView {
     }
     
     private func setupView() {
-        addSubview(playButton)
+        addSubview(playback)
+        playback.addSubview(playButton)
         addSubview(progressView)
-        addSubview(splitLine)
-        
-        playButton.snp.makeConstraints { maker in
-            maker.top.left.bottom.equalToSuperview()
-            maker.width.equalTo(45)
-        }
-        splitLine.snp.makeConstraints { maker in
-            maker.top.bottom.equalToSuperview()
-            maker.left.equalTo(playButton.snp.right)
-            maker.width.equalTo(2)
-        }
-        progressView.snp.makeConstraints { maker in
-            maker.top.right.bottom.equalToSuperview()
-            maker.left.equalTo(splitLine.snp.right)
-        }
-        
+        // Keep the button's normal and selected images independent of the glass background.
+        options.appearance.installBackground(on: playback)
+        progressView.backgroundColor = UIColor.color(hex: 0x1F1E1F)
+        progressView.semanticContentAttribute = .playback
         options.theme.buttonConfiguration[.videoPlayPause]?.configuration(playButton)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        playback.frame = CGRect(x: rtl ? bounds.maxX - 48 : 0, y: bounds.midY - 24, width: 48, height: 48)
+        playButton.frame = playback.bounds
+        progressView.frame = CGRect(x: rtl ? 0 : 60, y: 0, width: max(0, bounds.width - 60), height: bounds.height)
     }
 }
 
