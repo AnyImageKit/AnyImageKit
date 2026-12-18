@@ -54,7 +54,7 @@ final public class LoadingiCloudView: UIView {
         }
         progressLabel.snp.makeConstraints { maker in
             maker.left.equalTo(tipsLabel.snp.right).offset(5)
-            maker.right.equalToSuperview().offset(-5)
+            maker.right.equalToSuperview().offset(-5).priority(.high)
             maker.centerY.equalToSuperview()
         }
     }

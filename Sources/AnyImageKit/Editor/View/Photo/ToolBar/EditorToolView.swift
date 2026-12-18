@@ -398,6 +398,9 @@ final class EditorOptionScrollView: UIScrollView {
         didSet {
             guard oldValue != vertical else { return }
             row.axis = vertical ? .vertical : .horizontal
+            let contentLength = max(0, preferredLength - 24)
+            row.frame.size = vertical ? CGSize(width: max(bounds.width, 48), height: contentLength)
+                                      : CGSize(width: contentLength, height: max(bounds.height, 48))
             contentOffset = CGPoint(x: contentOffset.y, y: contentOffset.x)
             setNeedsLayout()
         }
@@ -412,6 +415,7 @@ final class EditorOptionScrollView: UIScrollView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
         let length = vertical ? bounds.height : bounds.width
         let inset: CGFloat = 12
         let size = vertical ? CGSize(width: bounds.width, height: preferredLength)
@@ -458,10 +462,11 @@ extension UIView {
         scroll.row.spacing = spacing
         scroll.row.distribution = .fillEqually
         scroll.row.alignment = .center
+        scroll.row.frame = CGRect(x: 12, y: 0, width: max(0, scroll.preferredLength - 24), height: width)
         scroll.addSubview(scroll.row)
         for control in controls {
             scroll.row.addArrangedSubview(control)
-            control.snp.makeConstraints { $0.width.height.equalTo(width) }
+            control.snp.makeConstraints { $0.width.height.equalTo(width).priority(999) }
         }
     }
 }

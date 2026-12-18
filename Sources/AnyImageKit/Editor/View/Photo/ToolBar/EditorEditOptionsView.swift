@@ -50,8 +50,8 @@ final class EditorEditOptionsView: UIView {
         stackView.spacing = 8
         addSubview(stackView)
         stackView.snp.makeConstraints { maker in
-            maker.top.bottom.equalToSuperview()
-            maker.leading.trailing.equalToSuperview()
+            maker.top.leading.equalToSuperview()
+            maker.bottom.trailing.equalToSuperview().priority(999)
         }
         buttons.forEach {
             options.theme.buttonConfiguration[.photoOptions(options.toolOptions[$0.tag])]?.configuration($0)
