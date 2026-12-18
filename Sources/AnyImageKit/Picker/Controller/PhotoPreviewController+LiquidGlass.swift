@@ -45,6 +45,12 @@ extension PhotoPreviewController {
         }
         configurePreviewGlassItem(selectItem)
         navigationItem.rightBarButtonItem = selectItem
+
+        #if canImport(UIKit, _version: 9127.0.84)
+        if #available(iOS 27.0, *), ScreenHelper.isFoldable {
+            navigationItem.navigationBarMinimization.minimizationBehavior = .never
+        }
+        #endif
     }
 
     func lgSyncSelection(number: Int, isSelected: Bool, animated: Bool) {

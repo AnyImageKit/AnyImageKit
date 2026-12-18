@@ -45,7 +45,6 @@ final class AssetPickerViewController: AnyImageViewController {
     private var preferredCollectionWidth: CGFloat = .zero
     private var autoScrollToLatest: Bool = false
     private var didRegisterPhotoLibraryChangeObserver: Bool = false
-    private var containerSize: CGSize = ScreenHelper.mainBounds.size
     private var albumQueryGeneration: UInt = 0
     private var photoLibraryRevision: UInt = 0
     private var albumQueryCache: [AlbumQueryKey: CachedAlbum] = [:]
@@ -53,6 +52,7 @@ final class AssetPickerViewController: AnyImageViewController {
     var indicatorFollowsContentOffset = false
     var didCollapseLimitedButton = false
     var lgAssetSortOption: LGAssetSortOption = .recentlyAdded
+    var lgColumnNumberDelta: Int = 0
     
     lazy var stopReloadAlbum: Bool = false
     
@@ -243,7 +243,11 @@ final class AssetPickerViewController: AnyImageViewController {
     
     private func setupView() {
         collectionView.manager.reload(section)
-        view.backgroundColor = manager.options.theme[color: .toolBar]
+        if #available(iOS 26.0, *), !manager.options.designRequiresCompatibility {
+            view.backgroundColor = manager.options.theme[color: .background]
+        } else {
+            view.backgroundColor = manager.options.theme[color: .toolBar]
+        }
         collectionView.backgroundColor = manager.options.theme[color: .background]
         collectionView.manager.scrollObserver.add(self)
         
@@ -604,7 +608,7 @@ extension AssetPickerViewController {
         toolBarSetEnable(!manager.selectedAssets.isEmpty)
     }
     
-    private var effectiveColumnCount: Int {
+    var baseColumnCount: Int {
         guard manager.options.autoCalculateColumnNumber,
               let widthBasedColumnCount else {
             return manager.options.columnNumber
@@ -612,8 +616,17 @@ extension AssetPickerViewController {
         return widthBasedColumnCount
     }
 
+    private var effectiveColumnCount: Int {
+        guard lgColumnNumberDelta != 0 else {
+            return baseColumnCount
+        }
+        let levels = lgColumnNumberLevels
+        let target = baseColumnCount + lgColumnNumberDelta
+        return min(max(target, levels.first ?? 3), levels.last ?? 5)
+    }
+
     var widthBasedColumnCount: Int? {
-        guard ScreenHelper.isFoldable || traitCollection.userInterfaceIdiom == .pad else { return nil }
+        guard ScreenHelper.isFoldable || traitCollection.userInterfaceIdiom == .pad || traitCollection.horizontalSizeClass == .regular else { return nil }
         let width = section.defaultSafeSizeProvider.size.width
         guard width > 0 else { return nil }
 
@@ -648,6 +661,13 @@ extension AssetPickerViewController {
         }
     }
 
+    func updateLGCollectionBottomInset(showsBottomToolBar: Bool) {
+        let bottomInset = defaultAssetSpacing + (showsBottomToolBar ? toolBarHeight : 0)
+        if collectionView.contentInset.bottom != bottomInset {
+            collectionView.contentInset.bottom = bottomInset
+        }
+    }
+
     func scrollToEnd(animated: Bool = false) {
         if manager.options.orderByDate == .asc {
             collectionView.scrollToLast(at: .bottom, animated: animated)
@@ -678,15 +698,7 @@ extension AssetPickerViewController {
 extension AssetPickerViewController {
     
     private func addNotifications() {
-        NotificationCenter.default.addObserver(self, selector: #selector(containerSizeDidChange(_:)), name: .containerSizeDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(didSyncAsset(_:)), name: .didSyncAsset, object: nil)
-    }
-    
-    @objc private func containerSizeDidChange(_ sender: Notification) {
-        containerSize = (sender.userInfo?[containerSizeKey] as? CGSize) ?? ScreenHelper.mainBounds.size
-        let scrollAnchor = captureLGScrollAnchor()
-        invalidateCollectionItemSizes()
-        restoreLGScrollAnchor(scrollAnchor)
     }
     
     @objc private func didSyncAsset(_ sender: Notification) {

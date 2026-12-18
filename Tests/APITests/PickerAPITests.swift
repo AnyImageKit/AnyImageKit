@@ -112,6 +112,69 @@ class PickerAPITests: XCTestCase {
         XCTAssertEqual(picker.section.columnCount, 4)
     }
 
+    @MainActor
+    func testZoomDeltaPreservesAdaptiveColumnCount() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4")
+
+        let manager = PickerManager()
+        manager.options.columnNumber = 4
+        let picker = AssetPickerViewController(manager: manager)
+        picker.loadViewIfNeeded()
+
+        picker.view.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        picker.view.setNeedsLayout()
+        picker.view.layoutIfNeeded()
+        XCTAssertEqual(picker.section.columnCount, 6)
+
+        picker.changeLGColumnNumber(by: -1)
+        XCTAssertEqual(picker.section.columnCount, 5)
+        XCTAssertTrue(manager.options.autoCalculateColumnNumber)
+
+        picker.view.frame.size = CGSize(width: 669, height: 951)
+        picker.view.setNeedsLayout()
+        picker.view.layoutIfNeeded()
+        XCTAssertEqual(picker.section.columnCount, 4)
+
+        picker.view.frame.size = CGSize(width: 390, height: 844)
+        picker.view.setNeedsLayout()
+        picker.view.layoutIfNeeded()
+        XCTAssertEqual(picker.section.columnCount, 3)
+
+        picker.view.frame.size = CGSize(width: 951, height: 669)
+        picker.view.setNeedsLayout()
+        picker.view.layoutIfNeeded()
+        XCTAssertEqual(picker.section.columnCount, 5)
+    }
+
+    @MainActor
+    func testLiquidGlassToolBarPassesThroughEmptyTouches() {
+        let manager = PickerManager()
+        manager.options.selectOptions = [.photo]
+        let picker = AssetPickerViewController(manager: manager)
+        picker.loadViewIfNeeded()
+        picker.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        picker.view.setNeedsLayout()
+        picker.view.layoutIfNeeded()
+
+        let centerPoint = CGPoint(x: picker.lgView.toolBar.bounds.midX, y: picker.lgView.toolBar.bounds.midY)
+        XCTAssertNil(picker.lgView.toolBar.hitTest(centerPoint, with: nil))
+    }
+
+    @MainActor
+    func testPreviewLGToolBarExpandsForLongTitle() {
+        var options = PickerOptionsInfo()
+        options.allowUseOriginalImage = true
+        options.theme[string: .pickerOriginalImage] = "Original Image"
+
+        let toolBar = PreviewLGToolBar(frame: CGRect(x: 0, y: 0, width: 390, height: 56))
+        toolBar.update(options: options)
+        toolBar.setShowsOriginal(true)
+        toolBar.setNeedsLayout()
+        toolBar.layoutIfNeeded()
+
+        XCTAssertGreaterThan(toolBar.originalButton.bounds.width, 82)
+    }
+
     class TestImagePickerControllerDelegate: ImagePickerControllerDelegate {
         
         func imagePickerDidCancel(_ picker: ImagePickerController) {

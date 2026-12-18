@@ -92,7 +92,11 @@ extension AssetPickerViewController {
         lgView.limitedButton.addTarget(self, action: #selector(limitedButtonTapped), for: .touchUpInside)
         view.addSubview(lgView.limitedButton)
         lgView.limitedButton.snp.makeConstraints { make in
-            make.left.right.equalTo(safeArea).inset(15)
+            make.centerX.equalTo(safeArea)
+            make.leading.greaterThanOrEqualTo(safeArea).offset(15)
+            make.trailing.lessThanOrEqualTo(safeArea).offset(-15)
+            make.width.equalTo(safeArea).offset(-30).priority(.high)
+            make.width.lessThanOrEqualTo(420)
             make.bottom.equalTo(lgView.toolBar.snp.top).offset(-16)
             make.height.equalTo(48)
         }
@@ -129,8 +133,6 @@ extension AssetPickerViewController {
         guard #available(iOS 27.1, *), ScreenHelper.isFoldable, !manager.options.designRequiresCompatibility else { return }
         let usesVerticalBar = traitCollection.verticalBarEdge != .unspecified
         if usesVerticalBar != lgView.previewToolBar.isHidden {
-            view.backgroundColor = usesVerticalBar ? collectionView.backgroundColor : manager.options.theme[color: .toolBar]
-
             if usesVerticalBar {
                 lgView.previewToolBar.items = nil
                 lgView.moreToolBar.items = nil
@@ -147,6 +149,12 @@ extension AssetPickerViewController {
 
             lgView.previewToolBar.isHidden = usesVerticalBar
             lgView.moreToolBar.isHidden = usesVerticalBar
+            let showsBottomToolBar = !usesVerticalBar || showsMediaTypeFilterBar
+            lgView.toolBar.isHidden = !showsBottomToolBar
+            lgView.toolBar.snp.updateConstraints { make in
+                make.height.equalTo(showsBottomToolBar ? 48 : 0)
+            }
+            updateLGCollectionBottomInset(showsBottomToolBar: showsBottomToolBar)
             if didCollapseLimitedButton {
                 lgView.limitedButton.isHidden = usesVerticalBar
             }
@@ -290,11 +298,12 @@ extension AssetPickerViewController {
         return UIMenu(title: "", children: children)
     }
     
-    private var lgColumnNumberLevels: [Int] {
-        if let widthBasedColumnCount {
-            return Array(3...max(widthBasedColumnCount, section.columnCount))
+    var lgColumnNumberLevels: [Int] {
+        if manager.options.autoCalculateColumnNumber, let widthBasedColumnCount {
+            let maxLevel = max(widthBasedColumnCount, ScreenHelper.isFoldable ? 6 : 8)
+            return Array(3...maxLevel)
         }
-        return [3, 4, 5]
+        return Array(min(3, manager.options.columnNumber)...max(5, manager.options.columnNumber))
     }
     
     private func lgCurrentColumnLevelIndex(in levels: [Int]) -> Int {
@@ -312,7 +321,7 @@ extension AssetPickerViewController {
         refreshLGMoreMenu()
     }
     
-    private func changeLGColumnNumber(by delta: Int) {
+    func changeLGColumnNumber(by delta: Int) {
         let columnLevels = lgColumnNumberLevels
         let currentLevelIndex = lgCurrentColumnLevelIndex(in: columnLevels)
         let newIndex = min(max(currentLevelIndex + delta, 0), columnLevels.count - 1)
@@ -321,8 +330,7 @@ extension AssetPickerViewController {
         
         let scrollAnchor = captureLGScrollAnchor()
         
-        manager.options.autoCalculateColumnNumber = false
-        manager.options.columnNumber = newValue
+        lgColumnNumberDelta = newValue - baseColumnCount
         UIView.performWithoutAnimation {
             invalidateCollectionItemSizes()
         }

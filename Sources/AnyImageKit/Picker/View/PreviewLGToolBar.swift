@@ -10,11 +10,12 @@ import UIKit
 final class PreviewLGToolBar: UIView {
     
     private enum Layout {
-        static let sideButtonWidth: CGFloat = 72
+        static let sideButtonMinWidth: CGFloat = 72
         static let sideButtonHeight: CGFloat = 48
-        static let originalButtonWidth: CGFloat = 82
+        static let originalButtonMinWidth: CGFloat = 82
         static let originalButtonHeight: CGFloat = 48
         static let horizontalInset: CGFloat = 15
+        static let buttonHorizontalPadding: CGFloat = 16
     }
     
     private var options: PickerOptionsInfo?
@@ -75,21 +76,21 @@ final class PreviewLGToolBar: UIView {
         addSubview(doneButton)
         
         editButton.snp.makeConstraints { make in
-            make.left.equalToSuperview().inset(Layout.horizontalInset)
+            make.leading.equalTo(safeAreaLayoutGuide).offset(Layout.horizontalInset)
             make.bottom.equalToSuperview()
-            make.width.equalTo(Layout.sideButtonWidth)
+            make.width.greaterThanOrEqualTo(Layout.sideButtonMinWidth)
             make.height.equalTo(Layout.sideButtonHeight)
         }
         originalButton.snp.makeConstraints { make in
             make.centerX.equalToSuperview()
             make.bottom.equalToSuperview()
-            make.width.equalTo(Layout.originalButtonWidth)
+            make.width.greaterThanOrEqualTo(Layout.originalButtonMinWidth)
             make.height.equalTo(Layout.originalButtonHeight)
         }
         doneButton.snp.makeConstraints { make in
-            make.right.equalToSuperview().inset(Layout.horizontalInset)
+            make.trailing.equalToSuperview().offset(-Layout.horizontalInset)
             make.bottom.equalToSuperview()
-            make.width.equalTo(Layout.sideButtonWidth)
+            make.width.greaterThanOrEqualTo(Layout.sideButtonMinWidth)
             make.height.equalTo(Layout.sideButtonHeight)
         }
     }
@@ -108,8 +109,8 @@ extension PreviewLGToolBar: PickerOptionsConfigurable {
         applyGlassStyle(to: editButton,
                         title: options.theme[string: .edit],
                         foregroundColor: options.theme[color: .text],
+                        disabledForegroundColor: options.theme[color: .text].withAlphaComponent(0.3),
                         font: .systemFont(ofSize: 18))
-        editButton.setTitleColor(options.theme[color: .text].withAlphaComponent(0.3), for: .disabled)
         options.theme.applyGlassButtonConfiguration(.edit, to: editButton)
     }
     
@@ -151,26 +152,36 @@ extension PreviewLGToolBar: PickerOptionsConfigurable {
     private func applyDoneStyle(options: PickerOptionsInfo) {
         applyGlassStyle(to: doneButton,
                         title: options.theme[string: .done],
-                        foregroundColor: options.theme[color: .primary],
+                        foregroundColor: .white,
+                        disabledForegroundColor: UIColor.white.withAlphaComponent(0.3),
+                        backgroundColor: options.theme[color: .primary],
                         font: .systemFont(ofSize: 18, weight: .bold))
-        doneButton.setTitleColor(options.theme[color: .primary].withAlphaComponent(0.3), for: .disabled)
         options.theme.applyGlassButtonConfiguration(.done, to: doneButton)
     }
     
     private func applyGlassStyle(to button: UIButton,
                                  title: String,
                                  foregroundColor: UIColor,
+                                 disabledForegroundColor: UIColor? = nil,
+                                 backgroundColor: UIColor? = nil,
                                  image: UIImage? = nil,
                                  font: UIFont) {
         if #available(iOS 26.0, *) {
-            var config = UIButton.Configuration.glass()
+            var config: UIButton.Configuration = backgroundColor == nil ? .glass() : .prominentGlass()
             config.title = title
             config.image = image
             config.imagePlacement = .leading
             config.imagePadding = image == nil ? 0 : 6
-            config.background.backgroundColor = .clear
+            if let backgroundColor {
+                config.baseBackgroundColor = backgroundColor
+            } else {
+                config.background.backgroundColor = .clear
+            }
             config.baseForegroundColor = foregroundColor
-            config.contentInsets = .zero
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0,
+                                                           leading: Layout.buttonHorizontalPadding,
+                                                           bottom: 0,
+                                                           trailing: Layout.buttonHorizontalPadding)
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var outgoing = incoming
                 outgoing.font = font
@@ -181,6 +192,10 @@ extension PreviewLGToolBar: PickerOptionsConfigurable {
             button.setTitle(title, for: .normal)
             button.setImage(image, for: .normal)
             button.setTitleColor(foregroundColor, for: .normal)
+            if let disabledForegroundColor {
+                button.setTitleColor(disabledForegroundColor, for: .disabled)
+            }
+            button.backgroundColor = backgroundColor
             button.tintColor = foregroundColor
             button.titleLabel?.font = font
         }

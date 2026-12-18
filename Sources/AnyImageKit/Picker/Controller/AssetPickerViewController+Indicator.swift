@@ -158,7 +158,7 @@ extension AssetPickerViewController {
     private func getBottomSafeMargin() -> CGFloat {
         if #available(iOS 26.0, *), !manager.options.designRequiresCompatibility {
             let limitedHeight = lgView.limitedButton.isHidden ? 0 : (view.bounds.height - lgView.limitedButton.frame.minY)
-            let toolBarHeight = view.bounds.height - lgView.toolBar.frame.minY
+            let toolBarHeight = lgView.toolBar.isHidden ? view.safeAreaInsets.bottom : (view.bounds.height - lgView.toolBar.frame.minY)
             return max(toolBarHeight, limitedHeight)
         }
         return permissionView.isHidden ? toolBar.frame.height : toolBar.frame.height + permissionView.frame.height

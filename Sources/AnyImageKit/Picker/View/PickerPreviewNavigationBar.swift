@@ -83,19 +83,20 @@ extension PickerPreviewNavigationBar {
         let contentView = UILayoutGuide()
         addLayoutGuide(contentView)
         contentView.snp.makeConstraints { maker in
-            maker.left.right.bottom.equalToSuperview()
+            maker.left.right.equalTo(safeAreaLayoutGuide)
+            maker.bottom.equalToSuperview()
             maker.height.equalTo(44)
         }
         
         addSubview(backButton)
         addSubview(selectButton)
         backButton.snp.makeConstraints { maker in
-            maker.left.equalToSuperview().offset(8)
+            maker.left.equalTo(contentView).offset(8)
             maker.centerY.equalTo(contentView)
             maker.width.height.equalTo(44)
         }
         selectButton.snp.makeConstraints { maker in
-            maker.right.equalToSuperview().offset(-4)
+            maker.right.equalTo(contentView).offset(-4)
             maker.centerY.equalTo(contentView)
             maker.width.height.equalTo(45)
         }

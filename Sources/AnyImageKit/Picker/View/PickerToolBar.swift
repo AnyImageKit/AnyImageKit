@@ -89,7 +89,14 @@ final class PickerToolBar: UIView {
         contentView.addSubview(doneButton)
         
         contentView.snp.makeConstraints { maker in
-            maker.top.left.right.equalToSuperview()
+            maker.top.equalToSuperview()
+            maker.left.equalTo(safeAreaLayoutGuide)
+            switch style {
+            case .picker:
+                maker.right.equalTo(safeAreaLayoutGuide)
+            case .preview:
+                maker.right.equalToSuperview()
+            }
             maker.height.equalTo(toolBarHeight)
         }
         leftButton.snp.makeConstraints { maker in

@@ -170,24 +170,11 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
     }
     
     override var shouldAutorotate: Bool {
-        return false
+        return true
     }
     
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        switch ScreenHelper.interfaceOrientation {
-        case .portrait:
-            return .portrait
-        case .portraitUpsideDown:
-            return .portraitUpsideDown
-        case .landscapeLeft:
-            return .landscapeLeft
-        case .landscapeRight:
-            return .landscapeRight
-        case .unknown:
-            return .portrait
-        @unknown default:
-            return .portrait
-        }
+        return .all
     }
     
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {

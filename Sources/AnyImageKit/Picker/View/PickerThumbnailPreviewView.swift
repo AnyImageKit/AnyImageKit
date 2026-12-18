@@ -40,6 +40,7 @@ final class PickerThumbnailPreviewView: UIView {
     private var isUserScrolling = false
     private var isExternalUpdate = false
     private var isSyncingCurrentIndex = false
+    private var lastLayoutWidth: CGFloat = 0
     private let feedbackGenerator = UISelectionFeedbackGenerator()
     
     /// 防闪烁状态：过滤翻页完成后的残影 scroll 事件
@@ -79,8 +80,15 @@ final class PickerThumbnailPreviewView: UIView {
     
     override func layoutSubviews() {
         super.layoutSubviews()
+        let widthChanged = bounds.width > 0 && abs(bounds.width - lastLayoutWidth) > 0.5
         updateCollectionInsetIfNeeded()
         updateGradientMask()
+        if widthChanged {
+            lastLayoutWidth = bounds.width
+            if !isUserScrolling, assetCount > 0 {
+                scrollToItem(at: currentIndex, animated: false)
+            }
+        }
     }
     
     private func setupView() {

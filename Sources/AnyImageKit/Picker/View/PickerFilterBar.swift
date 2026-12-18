@@ -104,8 +104,9 @@ extension PickerFilterBar {
         guard isFirst else { return }
         isFirst = false
         if #available(iOS 26.0, *), !options.designRequiresCompatibility {
-            segmentedControl.selectedSegmentTintColor = .systemGray4
-            let glassView = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+            let effect = UIGlassEffect(style: .regular)
+            effect.isInteractive = true
+            let glassView = UIVisualEffectView(effect: effect)
             glassView.cornerConfiguration = .capsule()
             addSubview(glassView)
             glassView.snp.makeConstraints { make in
