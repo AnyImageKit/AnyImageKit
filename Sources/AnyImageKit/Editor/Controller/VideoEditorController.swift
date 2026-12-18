@@ -83,11 +83,13 @@ final class VideoEditorController: AnyImageViewController {
     
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let layout = EditorLayout(bounds: view.bounds, safeArea: view.safeAreaInsets)
+        let layout = EditorLayout(bounds: view.bounds, safeArea: view.safeAreaInsets,
+                                  occlusions: view.editorOcclusionFrames)
         let area = layout.area
+        let topArea = layout.topArea
         let regular = layout.mode == .regular
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        backButton.frame = CGRect(x: rtl ? area.maxX - 48 : area.minX, y: area.minY, width: 48, height: 48)
+        backButton.frame = CGRect(x: rtl ? topArea.maxX - 48 : topArea.minX, y: topArea.minY, width: 48, height: 48)
         toolView.frame = view.bounds
 
         // Keep time horizontal. Compact reserves another row for the tools and Done.

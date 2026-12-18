@@ -189,14 +189,16 @@ final class EditorToolView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let layout = EditorLayout(bounds: bounds, safeArea: safeAreaInsets, options: options)
+        let layout = EditorLayout(bounds: bounds, safeArea: safeAreaInsets, options: options,
+                                  occlusions: editorOcclusionFrames)
         let area = layout.area
+        let topArea = layout.topArea
         let regular = layout.mode == .regular
         let glass = options.appearance == .liquidGlass
         let cancelWidth = glass ? 48 : max(48, cancelButton.intrinsicContentSize.width)
-        cancelButton.frame = CGRect(x: area.minX, y: area.minY, width: cancelWidth, height: 48)
-        history.frame = CGRect(x: regular ? cancelButton.frame.maxX + 12 : area.maxX - 104,
-                               y: area.minY, width: 104, height: 48)
+        cancelButton.frame = CGRect(x: topArea.minX, y: topArea.minY, width: cancelWidth, height: 48)
+        history.frame = CGRect(x: regular ? cancelButton.frame.maxX + 12 : topArea.maxX - 104,
+                               y: topArea.minY, width: 104, height: 48)
         undoButton.frame = CGRect(x: 2, y: 0, width: 48, height: 48)
         redoButton.frame = CGRect(x: 54, y: 0, width: 48, height: 48)
         doneButton.frame = layout.doneFrame(intrinsicWidth: doneButton.intrinsicContentSize.width, glass: glass)
@@ -208,7 +210,10 @@ final class EditorToolView: UIView {
             strip.scroll.vertical = regular
         }
         if effectiveUserInterfaceLayoutDirection == .rightToLeft {
-            for view in [cancelButton, history, doneButton, editOptionsView, brushToolView, mosaicToolView] {
+            for view in [cancelButton, history] {
+                view.frame.origin.x = 2 * topArea.midX - view.frame.maxX
+            }
+            for view in [doneButton, editOptionsView, brushToolView, mosaicToolView] {
                 view.frame.origin.x = 2 * area.midX - view.frame.maxX
             }
             undoButton.frame.origin.x = 54

@@ -942,6 +942,33 @@ class EditorAPITests: XCTestCase {
     }
 
     @MainActor
+    func testTopBarAvoidsEdgeOcclusionsWithoutAffectingCenteredIsland() {
+        let bounds = CGRect(x: 0, y: 0, width: 466, height: 678)
+        let insets = UIEdgeInsets(top: 24, left: 0, bottom: 34, right: 84)
+        let rightCamera = CGRect(x: 392, y: 12, width: 52, height: 44)
+        let rightLayout = EditorLayout(bounds: bounds, safeArea: insets, options: .init(),
+                                       occlusions: [rightCamera])
+        XCTAssertEqual(rightLayout.area.maxX, bounds.maxX - 24)
+        XCTAssertEqual(rightLayout.topArea.minX, 24)
+        XCTAssertEqual(rightLayout.topArea.maxX, rightCamera.minX)
+
+        let leftCamera = CGRect(x: 16, y: 12, width: 52, height: 44)
+        let leftLayout = EditorLayout(bounds: bounds, safeArea: insets, options: .init(),
+                                      occlusions: [leftCamera])
+        XCTAssertEqual(leftLayout.topArea.minX, leftCamera.maxX)
+        XCTAssertEqual(leftLayout.topArea.maxX, bounds.maxX - 24)
+
+        let centeredIsland = CGRect(x: 170, y: 11, width: 126, height: 37)
+        let islandLayout = EditorLayout(bounds: bounds, safeArea: insets, options: .init(),
+                                        occlusions: [centeredIsland])
+        XCTAssertEqual(islandLayout.topArea, islandLayout.area)
+
+        let noOcclusion = EditorLayout(bounds: CGRect(x: 0, y: 0, width: 469, height: 669),
+                                       safeArea: insets, options: .init())
+        XCTAssertEqual(noOcclusion.topArea, noOcclusion.area)
+    }
+
+    @MainActor
     func testToolbarResizesWithoutLosingPaletteOrHistory() {
         var options = EditorPhotoOptionsInfo()
         options.brushColors = Array(repeating: .custom(color: .red), count: 25)
