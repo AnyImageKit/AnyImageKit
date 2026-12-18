@@ -36,6 +36,7 @@ final class CaptureToolView: UIView {
     }()
     
     private let options: CaptureOptionsInfo
+    private var isVerticalLayout: Bool?
     
     init(frame: CGRect, options: CaptureOptionsInfo) {
         self.options = options
@@ -48,45 +49,49 @@ final class CaptureToolView: UIView {
     }
     
     private func setupView() {
-        let layoutGuide1 = UILayoutGuide()
-        let layoutGuide2 = UILayoutGuide()
-        addLayoutGuide(layoutGuide1)
-        addLayoutGuide(layoutGuide2)
         addSubview(captureButton)
         addSubview(cancelButton)
         addSubview(switchButton)
-        
-        layoutGuide1.snp.makeConstraints { maker in
-            maker.left.equalToSuperview()
-            maker.top.equalToSuperview()
-            maker.bottom.equalToSuperview()
-        }
-        captureButton.snp.makeConstraints { maker in
-            maker.top.equalToSuperview()
-            maker.bottom.equalToSuperview()
-            maker.width.equalTo(captureButton.snp.height)
-            maker.center.equalToSuperview()
-        }
-        layoutGuide2.snp.makeConstraints { maker in
-            maker.left.equalTo(captureButton.snp.right)
-            maker.right.equalToSuperview()
-            maker.top.equalToSuperview()
-            maker.bottom.equalToSuperview()
-            maker.width.equalTo(layoutGuide1.snp.width)
-        }
-        
-        cancelButton.snp.makeConstraints { maker in
-            maker.centerY.equalTo(layoutGuide1.snp.centerY)
-            maker.left.equalTo(layoutGuide1.snp.left).offset(16)
-        }
-        switchButton.snp.makeConstraints { maker in
-            maker.centerY.equalTo(layoutGuide2.snp.centerY)
-            maker.right.equalTo(layoutGuide2.snp.right).offset(-16)
-            maker.size.equalTo(CGSize(width: 48, height: 48))
-        }
-        
+        updateLayout(isVertical: false)
         options.theme.buttonConfiguration[.cancel]?.configuration(cancelButton)
         options.theme.buttonConfiguration[.switchCamera]?.configuration(switchButton)
+    }
+
+    /// Updates the control arrangement used by wide (including iPhone Duo)
+    /// windows. The controls remain the same instances so targets and state
+    /// survive a window resize or rotation.
+    func updateLayout(isVertical: Bool) {
+        guard isVerticalLayout != isVertical else { return }
+        isVerticalLayout = isVertical
+
+        captureButton.snp.remakeConstraints { maker in
+            maker.center.equalToSuperview()
+            maker.width.equalTo(captureButton.snp.height)
+            if isVertical {
+                maker.left.right.equalToSuperview()
+            } else {
+                maker.top.bottom.equalToSuperview()
+            }
+        }
+        cancelButton.snp.remakeConstraints { maker in
+            if isVertical {
+                maker.top.equalToSuperview().offset(16)
+                maker.centerX.equalToSuperview()
+            } else {
+                maker.left.equalToSuperview().offset(16)
+                maker.centerY.equalToSuperview()
+            }
+        }
+        switchButton.snp.remakeConstraints { maker in
+            maker.size.equalTo(CGSize(width: 48, height: 48))
+            if isVertical {
+                maker.bottom.equalToSuperview().offset(-16)
+                maker.centerX.equalToSuperview()
+            } else {
+                maker.right.equalToSuperview().offset(-16)
+                maker.centerY.equalToSuperview()
+            }
+        }
     }
 }
 

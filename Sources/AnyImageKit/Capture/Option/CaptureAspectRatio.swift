@@ -29,14 +29,13 @@ extension CaptureAspectRatio {
         }
     }
     
-    var cropValue: CGFloat {
-        switch self {
-        case .ratio1x1:
-            return 9.0/16.0
-        case .ratio4x3:
-            return 3.0/4.0
-        case .ratio16x9:
-            return 1.0/1.0
-        }
+    // Center-crop from the actual photo dimensions. A native 4:3 photo
+    // already matches the default target and must not be cropped again.
+    func cropRect(in extent: CGRect) -> CGRect {
+        let ratio = CGFloat(value)
+        let target = extent.width > extent.height ? 1 / ratio : ratio
+        let width = min(extent.width, extent.height * target)
+        let height = min(extent.height, extent.width / target)
+        return CGRect(x: extent.midX - width / 2, y: extent.midY - height / 2, width: width, height: height)
     }
 }

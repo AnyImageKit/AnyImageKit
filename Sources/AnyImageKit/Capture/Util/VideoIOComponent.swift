@@ -39,9 +39,11 @@ final class VideoIOComponent: DeviceIOComponent {
     private let workQueue = DispatchQueue(label: "org.AnyImageKit.DispatchQueue.VideoCapture")
     
     private let options: CaptureOptionsInfo
+    private let wideSelfie: Bool
     
-    init(session: AVCaptureSession, options: CaptureOptionsInfo) {
+    init(session: AVCaptureSession, options: CaptureOptionsInfo, wideSelfie: Bool) {
         self.options = options
+        self.wideSelfie = wideSelfie
         self.orientation = .portrait
         self.position = options.preferredPositions.first ?? .back
         self.flashMode = options.flashMode
@@ -145,39 +147,91 @@ extension VideoIOComponent {
         device.removeObserver(self, forKeyPath: #keyPath(AVCaptureDevice.isAdjustingWhiteBalance))
     }
     
-    private func setupInput(session: AVCaptureSession) throws {
-        let discoverySession = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera],
-                                                                mediaType: .video,
-                                                                position: position.rawValue)
-        guard let camera = discoverySession.devices.first else {
-            _print("Can't find the specified video device")
-            return
+    private func cameraConfiguration() -> (AVCaptureDevice, CapturePreset, AVCaptureDevice.Format)? {
+        // The portrait connection rotates sensor frames by 90°. Both Duo layouts
+        // use a wide selfie buffer, including Compact split-screen panes.
+        if wideSelfie, position == .front,
+           let camera = AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .front) {
+            #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
+            if #available(iOS 26.0, *), options.mediaOptions.contains(.photo),
+               options.photoAspectRatio == .ratio4x3,
+               let (preset, format) = frontPhotoFormat(for: camera) {
+                return (camera, preset, format)
+            }
+            #endif
+            let presets = options.preferredPresets.map {
+                CapturePreset(width: $0.height, height: $0.width, frameRate: $0.frameRate)
+            }
+            let (preset, formats) = camera.preferredConfigs(for: presets)
+            // preferredConfigs may fall back to a regular 1280x720 preset.
+            if preset.width < preset.height,
+               let format = formats.max(by: { $0.videoFieldOfView < $1.videoFieldOfView }) {
+                return (camera, preset, format)
+            }
         }
-        // add/remove kvo
-        if let oldCamera = device {
-            removeObserver(from: oldCamera)
-        }
-        addObserver(to: camera)
-        self.device = camera
-        
+        let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera],
+                                                         mediaType: .video, position: position.rawValue)
+        guard let camera = discovery.devices.first else { return nil }
         let (preset, formats) = camera.preferredConfigs(for: options.preferredPresets)
-        guard let format = formats.last else {
-            _print("Can't find any available format")
+        guard let format = formats.last else { return nil }
+        return (camera, preset, format)
+    }
+
+    #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
+    @available(iOS 26.0, *)
+    private func frontPhotoFormat(for camera: AVCaptureDevice) -> (CapturePreset, AVCaptureDevice.Format)? {
+        // Square sensor formats can supply 3:4 before the portrait connection
+        // rotates the buffer. Compare the FOV of that crop, not the square format.
+        var preferredRates: [Int32] = []
+        for preset in options.preferredPresets where !preferredRates.contains(preset.frameRate) {
+            preferredRates.append(preset.frameRate)
+        }
+        let corrected = camera.isGeometricDistortionCorrectionEnabled
+        for rate in preferredRates {
+            var best: (CapturePreset, AVCaptureDevice.Format)?
+            var widest: Float = 0
+            for format in camera.formats {
+                let size = format.formatDescription.dimensions
+                guard size.width == size.height,
+                      format.supportedDynamicAspectRatios.contains(.ratio3x4),
+                      format.videoSupportedFrameRateRanges.contains(where: {
+                          $0.minFrameRate <= Double(rate) && Double(rate) <= $0.maxFrameRate
+                      }) else { continue }
+                let fov = format.videoFieldOfView(for: .ratio3x4, geometricDistortionCorrected: corrected)
+                guard fov > 0 else { continue }
+                if fov > widest || (fov == widest && size.width > (best?.0.width ?? 0)) {
+                    best = (CapturePreset(width: size.width, height: size.height, frameRate: rate), format)
+                    widest = fov
+                }
+            }
+            if let best = best {
+                return best
+            }
+        }
+        return nil
+    }
+    #endif
+
+    private func setupInput(session: AVCaptureSession) throws {
+        guard let (camera, preset, format) = cameraConfiguration() else {
+            _print("Can't find a compatible camera format")
             return
         }
+        if camera == device, format == camera.activeFormat { return }
         _print("Use preset=\(preset), format=\(format)")
-        if let oldInput = self.input {
-            session.removeInput(oldInput)
-            self.input = nil
-        }
-        let input = try AVCaptureDeviceInput(device: camera)
-        if session.canAddInput(input) {
-            session.addInput(input)
-            self.input = input
-        } else {
+        let newInput = try AVCaptureDeviceInput(device: camera)
+        if let oldInput = input { session.removeInput(oldInput) }
+        guard session.canAddInput(newInput) else {
+            if let oldInput = input, session.canAddInput(oldInput) { session.addInput(oldInput) }
             _print("Can't add video device input")
+            return
         }
-        
+        session.addInput(newInput)
+        input = newInput
+        if let oldCamera = device { removeObserver(from: oldCamera) }
+        addObserver(to: camera)
+        device = camera
+
         // config after add input
         updateProperty { camera in
             camera.isSubjectAreaChangeMonitoringEnabled = true
@@ -186,6 +240,12 @@ extension VideoIOComponent {
             }
             // set format
             camera.activeFormat = format
+            #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
+            if #available(iOS 26.0, *), preset.width == preset.height,
+               format.supportedDynamicAspectRatios.contains(.ratio3x4) {
+                camera.setDynamicAspectRatio(.ratio3x4, completionHandler: nil)
+            }
+            #endif
             camera.activeVideoMinFrameDuration = CMTime(value: 1, timescale: CMTimeScale(preset.frameRate))
             camera.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: CMTimeScale(preset.frameRate))
         }
@@ -229,7 +289,11 @@ extension VideoIOComponent {
             }
             // Set video stabilization
             if connection.isVideoStabilizationSupported {
-                connection.preferredVideoStabilizationMode = .standard
+                // Avoid reserving stabilization margins in the Duo selfie preview.
+                let size = device?.activeFormat.formatDescription.dimensions
+                let dynamicSelfie = device?.deviceType == .builtInUltraWideCamera && position == .front
+                    && size?.width == size?.height
+                connection.preferredVideoStabilizationMode = dynamicSelfie ? .off : .standard
             }
         }
     }
@@ -254,13 +318,16 @@ extension VideoIOComponent {
 // MARK: - Camera Setup
 extension VideoIOComponent {
     
-    func switchCamera(session: AVCaptureSession) {
-        position.toggle()
+    func configureCamera(session: AVCaptureSession, position: CapturePosition) {
+        let previous = self.position
+        self.position = position
         do {
             try setupInput(session: session)
+            self.position = device.map { CapturePosition(rawValue: $0.position) } ?? previous
             setupOutputConnection(photoOutput)
             setupOutputConnection(videoOutput)
         } catch {
+            self.position = previous
             _print(error)
         }
     }
@@ -414,15 +481,7 @@ extension VideoIOComponent: AVCapturePhotoCaptureDelegate {
         // fixed capture orientation
         let fixedImage = orientedImage.oriented(forExifOrientation: orientation.exifOrientation)
         // Crop to expected aspect ratio
-        let size = fixedImage.extent.size
-        let aspectRatio = options.photoAspectRatio.cropValue
-        let rect: CGRect
-        switch orientation {
-        case .portrait, .portraitUpsideDown:
-            rect = CGRect(x: 0, y: size.height*(1-aspectRatio)/2, width: size.width, height: size.height*aspectRatio)
-        case .landscapeLeft, .landscapeRight:
-            rect = CGRect(x: size.width*(1-aspectRatio)/2, y: 0, width: size.width*aspectRatio, height: size.height)
-        }
+        let rect = options.photoAspectRatio.cropRect(in: fixedImage.extent)
         let croppedImage: CIImage = fixedImage.cropped(to: rect)
         guard let cgImage: CGImage = photoContext.createCGImage(croppedImage, from: rect) else { return }
         // Output

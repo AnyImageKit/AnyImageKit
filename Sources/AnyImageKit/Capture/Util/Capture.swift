@@ -24,22 +24,39 @@ final class Capture {
     weak var delegate: CaptureDelegate?
     
     private let options: CaptureOptionsInfo
+    private let sessionQueue = DispatchQueue(label: "org.AnyImageKit.Capture.session")
     private let session: AVCaptureSession
     private let audioIO: AudioIOComponent
     private let videoIO: VideoIOComponent
     
     var orientation: DeviceOrientation = .portrait
-    var isSwitchingCamera = false
+    // The UI changes cameras on the main thread while video arrives on a
+    // separate output queue.
+    private let switchLock = NSLock()
+    private var switching = false
+    private(set) var isSwitchingCamera: Bool {
+        get {
+            switchLock.lock()
+            defer { switchLock.unlock() }
+            return switching
+        }
+        set {
+            switchLock.lock()
+            switching = newValue
+            switchLock.unlock()
+        }
+    }
+
     var canCapturePhoto: Bool {
         session.isRunning && videoIO.canCapturePhoto
     }
     
-    init(options: CaptureOptionsInfo) {
+    init(options: CaptureOptionsInfo, wideSelfie: Bool) {
         self.options = options
         self.session = AVCaptureSession()
         self.session.beginConfiguration()
         self.audioIO = AudioIOComponent(session: session, options: options)
-        self.videoIO = VideoIOComponent(session: session, options: options)
+        self.videoIO = VideoIOComponent(session: session, options: options, wideSelfie: wideSelfie)
         self.session.commitConfiguration()
         self.audioIO.delegate = self
         self.videoIO.delegate = self
@@ -51,7 +68,7 @@ extension Capture {
     
     func startRunning() {
         #if !targetEnvironment(simulator)
-        DispatchQueue.global().async {
+        sessionQueue.async {
             self.session.startRunning()
         }
         #endif
@@ -59,7 +76,7 @@ extension Capture {
     
     func stopRunning() {
         #if !targetEnvironment(simulator)
-        DispatchQueue.global().async {
+        sessionQueue.async {
             self.session.stopRunning()
         }
         #endif
@@ -69,18 +86,20 @@ extension Capture {
 // MARK: - Camera
 extension Capture {
     
-    func startSwitchCamera() {
+    func configureCamera(position: CapturePosition, completion: @escaping (CapturePosition) -> Void) {
         isSwitchingCamera = true
-        session.beginConfiguration()
-        videoIO.switchCamera(session: session)
-        session.commitConfiguration()
+        sessionQueue.async {
+            self.session.beginConfiguration()
+            self.videoIO.configureCamera(session: self.session, position: position)
+            self.session.commitConfiguration()
+            let actual = self.videoIO.position
+            DispatchQueue.main.async {
+                self.isSwitchingCamera = false
+                completion(actual)
+            }
+        }
     }
-    
-    func stopSwitchCamera() -> CapturePosition {
-        isSwitchingCamera = false
-        return videoIO.position
-    }
-    
+
     func zoom(_ scale: CGFloat = 1.0) {
         var zoomFactor = videoIO.zoomFactor*scale
         let minZoomFactor = videoIO.minZoomFactor
