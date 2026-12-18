@@ -122,6 +122,11 @@ open class CaptureViewController: AnyImageViewController {
         case standard
         case duoCompact(isFront: Bool)
         case expanded(wide: Bool, rotation: CapturePreviewView.DisplayRotation, fullScreen: Bool)
+
+        var isExpanded: Bool {
+            if case .expanded = self { return true }
+            return false
+        }
     }
     
     public init(options: CaptureOptionsInfo) {
@@ -247,7 +252,11 @@ open class CaptureViewController: AnyImageViewController {
         guard usesDefaultLayout, view.bounds.width > 0, view.bounds.height > 0 else { return }
         let layout = resolvedCaptureLayout(for: view.bounds.size)
         guard layout != captureLayout else { return }
+        let wasExpanded = captureLayout?.isExpanded ?? false
         captureLayout = layout
+        if wasExpanded != layout.isExpanded, #available(iOS 16.0, *) {
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
 
         switch layout {
         case .standard:

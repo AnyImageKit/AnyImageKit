@@ -391,9 +391,9 @@ extension PhotoEditorContentView {
             self.setMirrorCropRect(newCropRect, animated: true)
             self.setCropRect(newCropRect)
         } completion: { _ in
+            self.mirrorCropView.isHidden = true
             guard self.isCrop else { return }
             self.setCropHidden(false)
-            self.mirrorCropView.isHidden = true
             self.setupContentInset()
         }
     }

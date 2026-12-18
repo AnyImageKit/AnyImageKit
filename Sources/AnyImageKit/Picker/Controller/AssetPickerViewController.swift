@@ -179,6 +179,11 @@ final class AssetPickerViewController: AnyImageViewController {
         update(options: manager.options)
     }
     
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        lgUpdateToolBarPlacement()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         didAppear = true

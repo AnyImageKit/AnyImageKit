@@ -48,7 +48,7 @@ final class Capture {
     }
 
     var canCapturePhoto: Bool {
-        session.isRunning && videoIO.canCapturePhoto
+        !isSwitchingCamera && session.isRunning && videoIO.canCapturePhoto
     }
     
     init(options: CaptureOptionsInfo, wideSelfie: Bool) {
@@ -100,42 +100,58 @@ extension Capture {
         }
     }
 
+    private func updateVideoIO(_ work: @escaping (VideoIOComponent) -> Void) {
+        guard !isSwitchingCamera else { return }
+        sessionQueue.async { [weak self] in
+            guard let self, !self.isSwitchingCamera else { return }
+            work(self.videoIO)
+        }
+    }
+
     func zoom(_ scale: CGFloat = 1.0) {
-        var zoomFactor = videoIO.zoomFactor*scale
-        let minZoomFactor = videoIO.minZoomFactor
-        let maxZoomFactor = videoIO.maxZoomFactor
-        if zoomFactor < minZoomFactor {
-            zoomFactor = minZoomFactor
+        updateVideoIO { videoIO in
+            var zoomFactor = videoIO.zoomFactor * scale
+            let minZoomFactor = videoIO.minZoomFactor
+            let maxZoomFactor = videoIO.maxZoomFactor
+            if zoomFactor < minZoomFactor {
+                zoomFactor = minZoomFactor
+            }
+            if zoomFactor > maxZoomFactor {
+                zoomFactor = maxZoomFactor
+            }
+            videoIO.setZoomFactor(zoomFactor)
         }
-        if zoomFactor > maxZoomFactor {
-            zoomFactor = maxZoomFactor
-        }
-        videoIO.setZoomFactor(zoomFactor)
     }
     
     func focus(at point: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
-        videoIO.setFocus(point: point)
+        updateVideoIO { videoIO in
+            videoIO.setFocus(point: point)
+        }
     }
     
     func exposure(at point: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
-        videoIO.setExposure(point: point)
+        updateVideoIO { videoIO in
+            videoIO.setExposure(point: point)
+        }
     }
     
     func exposure(bias level: CGFloat) {
         let level = Float(level)
-        let base: Float = 0.0
-        if level < 0.5 { // [minExposureTargetBias, exposureBiasBaseline)
-            let systemMin = videoIO.minExposureTargetBias
-            let availableRange: Float = 0.5
-            let min = systemMin + (base-systemMin)*availableRange
-            let newBias = min + (base-min)*(level/0.5)
-            videoIO.setExposure(bias: newBias)
-        } else { // [exposureBiasBaseline, maxExposureTargetBias]
-            let systemMax = videoIO.maxExposureTargetBias
-            let availableRange: Float = 0.4
-            let max = base + (systemMax-base)*availableRange
-            let newBias = base + (max - base)*((level-0.5)/0.5)
-            videoIO.setExposure(bias: newBias)
+        updateVideoIO { videoIO in
+            let base: Float = 0.0
+            if level < 0.5 { // [minExposureTargetBias, exposureBiasBaseline)
+                let systemMin = videoIO.minExposureTargetBias
+                let availableRange: Float = 0.5
+                let min = systemMin + (base - systemMin) * availableRange
+                let newBias = min + (base - min) * (level / 0.5)
+                videoIO.setExposure(bias: newBias)
+            } else { // [exposureBiasBaseline, maxExposureTargetBias]
+                let systemMax = videoIO.maxExposureTargetBias
+                let availableRange: Float = 0.4
+                let max = base + (systemMax - base) * availableRange
+                let newBias = base + (max - base) * ((level - 0.5) / 0.5)
+                videoIO.setExposure(bias: newBias)
+            }
         }
     }
 }
@@ -145,7 +161,7 @@ extension Capture {
     
     @discardableResult
     func capturePhoto() -> Bool {
-        guard session.isRunning else { return false }
+        guard !isSwitchingCamera, session.isRunning else { return false }
         return videoIO.capturePhoto(orientation: orientation)
     }
 }

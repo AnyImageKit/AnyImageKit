@@ -28,6 +28,7 @@ final class VideoEditorController: AnyImageViewController {
     private var thumbnailGenerator: AVAssetImageGenerator?
     private var progressImageCount = 0
     private var isExporting = false
+    private var exportGeneration: UInt = 0
     private var exportSession: AVAssetExportSession?
     
     private lazy var backButton: UIButton = {
@@ -162,7 +163,12 @@ final class VideoEditorController: AnyImageViewController {
 extension VideoEditorController {
     
     @objc private func backButtonTapped(_ sender: UIButton) {
+        exportGeneration &+= 1
+        isExporting = false
         exportSession?.cancelExport()
+        exportSession = nil
+        toolView.doneButton.isEnabled = true
+        view.hud.hide()
         delegate?.videoEditorDidCancel(self)
         trackObserver?.track(event: .editorBack, userInfo: [.page: AnyImagePage.editorVideo])
     }
@@ -184,11 +190,13 @@ extension VideoEditorController {
             cropToolView.playButton.isSelected = videoPreview.isPlaying
         }
         isExporting = true
+        exportGeneration &+= 1
+        let generation = exportGeneration
         toolView.doneButton.isEnabled = false
         view.hud.show()
         let itemDuration = videoPreview.player?.currentItem?.duration
-        clipVideo(url: url, duration: itemDuration, start: start, end: end) { [weak self] (result) in
-            guard let self = self else { return }
+        clipVideo(url: url, duration: itemDuration, start: start, end: end, generation: generation) { [weak self] (result) in
+            guard let self = self, self.exportGeneration == generation else { return }
             self.isExporting = false
             self.exportSession = nil
             self.toolView.doneButton.isEnabled = true
@@ -325,7 +333,7 @@ extension VideoEditorController {
     }
     
     /// 剪辑视频
-    private func clipVideo(url: URL, duration itemDuration: CMTime?, start: CGFloat, end: CGFloat, completion: @escaping (Result<URL, Error>) -> Void) {
+    private func clipVideo(url: URL, duration itemDuration: CMTime?, start: CGFloat, end: CGFloat, generation: UInt, completion: @escaping (Result<URL, Error>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             let asset = AVURLAsset(url: url)
@@ -346,7 +354,7 @@ extension VideoEditorController {
             let composition = AVMutableComposition()
             let videoComposition = self.addVideoComposition(composition, timeRange: timeRange, asset: asset)
             self.addAudioComposition(composition, timeRange: timeRange, asset: asset)
-            self.exportVideo(composition, videoComposition: videoComposition, metadata: asset.metadata, completion: completion)
+            self.exportVideo(composition, videoComposition: videoComposition, metadata: asset.metadata, generation: generation, completion: completion)
         }
     }
     
@@ -394,7 +402,7 @@ extension VideoEditorController {
     }
     
     /// 导出视频
-    private func exportVideo(_ composition: AVMutableComposition, videoComposition: AVVideoComposition?, metadata: [AVMetadataItem], completion: @escaping (Result<URL, Error>) -> Void) {
+    private func exportVideo(_ composition: AVMutableComposition, videoComposition: AVVideoComposition?, metadata: [AVMetadataItem], generation: UInt, completion: @escaping (Result<URL, Error>) -> Void) {
         let tmpPath = FileHelper.temporaryDirectory(for: .video)
         let dateString = FileHelper.dateString()
         let filePath = tmpPath.appending("Video-\(dateString).mp4")
@@ -405,13 +413,6 @@ extension VideoEditorController {
             DispatchQueue.main.async { completion(.failure(AnyImageError.invalidExportSession)) }
             return
         }
-        DispatchQueue.main.async { [weak self] in
-            guard let self else {
-                exportSession.cancelExport()
-                return
-            }
-            self.exportSession = exportSession
-        }
         exportSession.metadata = metadata
         exportSession.outputURL = outputURL
         exportSession.outputFileType = .mp4
@@ -420,14 +421,18 @@ extension VideoEditorController {
             exportSession.videoComposition = videoComposition
         }
         
-        exportSession.exportAsynchronously {
-            DispatchQueue.main.async {
-                if exportSession.status == .cancelled {
-                    completion(.failure(AnyImageError.exportCanceled))
-                } else if let error = exportSession.error {
-                    completion(.failure(error))
-                } else {
-                    completion(.success(outputURL))
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.exportGeneration == generation else { return }
+            self.exportSession = exportSession
+            exportSession.exportAsynchronously {
+                DispatchQueue.main.async {
+                    if exportSession.status == .completed {
+                        completion(.success(outputURL))
+                    } else if exportSession.status == .cancelled {
+                        completion(.failure(AnyImageError.exportCanceled))
+                    } else {
+                        completion(.failure(exportSession.error ?? AnyImageError.exportFailed))
+                    }
                 }
             }
         }
