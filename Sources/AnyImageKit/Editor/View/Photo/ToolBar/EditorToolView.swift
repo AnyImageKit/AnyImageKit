@@ -190,7 +190,7 @@ final class EditorToolView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let layout = EditorLayout(bounds: bounds, safeArea: safeAreaInsets, options: options,
-                                  occlusions: editorOcclusionFrames)
+                                  occlusions: occlusionFrames)
         let area = layout.area
         let topArea = layout.topArea
         let regular = layout.mode == .regular

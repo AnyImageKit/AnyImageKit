@@ -84,12 +84,7 @@ public struct PickerOptionsInfo {
     /// When the value is `true`, the library will switch to the old-style UI instead of using the new Liquid Glass design (iOS 26+).
     /// On iOS 27 or later, builds made with Xcode 27 or later always return `false`.
     public var designRequiresCompatibility: Bool {
-#if compiler(>=6.4) // Xcode 27+
-        if #available(iOS 27.0, *) {
-            return false
-        }
-#endif
-        return Bundle.main.object(forInfoDictionaryKey: "UIDesignRequiresCompatibility") as? Bool ?? false
+        ScreenHelper.designRequiresCompatibility
     }
     
     /// Enable Debug Log

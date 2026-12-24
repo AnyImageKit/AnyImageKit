@@ -21,7 +21,15 @@ public struct BrowserOptionsInfo {
 
     var lazyResourceCount: Int?
     var lazyResourceProvider: ((Int) -> BrowserResource)?
-    var fitsImageToViewport = false
+    var fitsImageToViewport = true
+
+    /// Indicates whether to use the legacy UI design.
+    /// Reads `UIDesignRequiresCompatibility` from the host app's Info.plist.
+    /// When the value is `true`, the library will switch to the old-style UI instead of using the new Liquid Glass design (iOS 26+).
+    /// On iOS 27 or later, builds made with Xcode 27 or later always return `false`.
+    public var designRequiresCompatibility: Bool {
+        ScreenHelper.designRequiresCompatibility
+    }
 
     var resourceCount: Int {
         lazyResourceCount ?? resources.count

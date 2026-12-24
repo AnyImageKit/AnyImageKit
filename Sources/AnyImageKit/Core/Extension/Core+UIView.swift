@@ -20,4 +20,13 @@ extension UIView {
         }
         return nil
     }
+
+    var occlusionFrames: [CGRect] {
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.1, *) {
+            return reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
+        }
+        #endif
+        return []
+    }
 }

@@ -85,7 +85,7 @@ final class VideoEditorController: AnyImageViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let layout = EditorLayout(bounds: view.bounds, safeArea: view.safeAreaInsets,
-                                  occlusions: view.editorOcclusionFrames)
+                                  occlusions: view.occlusionFrames)
         let area = layout.area
         let topArea = layout.topArea
         let regular = layout.mode == .regular

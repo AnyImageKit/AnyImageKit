@@ -105,8 +105,6 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
         self.manager = manager
         self.sourceType = sourceType
         self.assetProvider = assetProvider
-        var options = options
-        options.fitsImageToViewport = true
         super.init(options: options, delegate: browserDelegate)
     }
     
@@ -167,18 +165,6 @@ final class PhotoPreviewController: BrowserController, PickerOptionsConfigurable
         super.viewDidAppear(animated)
         setBar(hidden: false, animated: true)
         updateSafeAreaLayoutGuide(isAnimated: false)
-    }
-    
-    override var shouldAutorotate: Bool {
-        return true
-    }
-    
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        return .all
-    }
-    
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
-        return ScreenHelper.interfaceOrientation
     }
     
     override func setStatusBar(hidden: Bool) {
@@ -355,10 +341,7 @@ extension PhotoPreviewController {
     }
     
     var isLiquidGlassEnabled: Bool {
-        if #available(iOS 26.0, *), !manager.options.designRequiresCompatibility {
-            return true
-        }
-        return false
+        !manager.options.designRequiresCompatibility
     }
     
     private var previewToolBarView: UIView {

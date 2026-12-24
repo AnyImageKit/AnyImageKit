@@ -9,6 +9,16 @@
 import UIKit
 
 struct ScreenHelper {
+    static var designRequiresCompatibility: Bool {
+        guard #available(iOS 26.0, *) else { return true }
+        #if compiler(>=6.4) // Xcode 27+
+        if #available(iOS 27.0, *) {
+            return false
+        }
+        #endif
+        return Bundle.main.object(forInfoDictionaryKey: "UIDesignRequiresCompatibility") as? Bool ?? false
+    }
+
     static let isFoldable: Bool = {
         let identifier: String
         #if targetEnvironment(simulator)

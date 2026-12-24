@@ -61,14 +61,3 @@ struct EditorLayout {
         return CGRect(x: area.minX, y: area.maxY - (palette ? 108 : 48), width: length, height: 48)
     }
 }
-
-extension UIView {
-    var editorOcclusionFrames: [CGRect] {
-        #if canImport(UIKit, _version: 9127.0.85)
-        if #available(iOS 27.1, *) {
-            return reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
-        }
-        #endif
-        return []
-    }
-}

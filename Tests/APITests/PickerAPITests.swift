@@ -68,6 +68,84 @@ class PickerAPITests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testStandaloneBrowserSupportsRotationAndFitsViewport() {
+        let options = BrowserOptionsInfo()
+        XCTAssertTrue(options.fitsImageToViewport)
+
+        let browser = BrowserController(options: options, delegate: TestBrowserControllerDelegate())
+        XCTAssertTrue(browser.shouldAutorotate)
+        XCTAssertEqual(browser.supportedInterfaceOrientations, .all)
+
+        browser.loadViewIfNeeded()
+        browser.view.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+
+        if #available(iOS 26.0, *), !options.designRequiresCompatibility {
+            XCTAssertEqual(browser.closeButton.bounds.size, CGSize(width: 44, height: 44))
+            XCTAssertNotNil(browser.closeButton.configuration)
+        } else {
+            XCTAssertEqual(browser.closeButton.bounds.size, CGSize(width: 35, height: 35))
+        }
+    }
+
+    @MainActor
+    func testBrowserLayoutAvoidsEdgeOcclusionsWithoutAffectingCenteredIsland() {
+        let bounds = CGRect(x: 0, y: 0, width: 466, height: 678)
+        let insets = UIEdgeInsets(top: 24, left: 0, bottom: 34, right: 0)
+
+        let leftCamera = CGRect(x: 16, y: 12, width: 52, height: 44)
+        let leftLayout = BrowserLayout(bounds: bounds, safeArea: insets, isLiquidGlass: true, occlusions: [leftCamera])
+        XCTAssertEqual(leftLayout.topArea.minX, leftCamera.maxX + 8)
+        XCTAssertEqual(leftLayout.closeButtonFrame(isRTL: false).minX, leftCamera.maxX + 8)
+
+        let rightCamera = CGRect(x: 392, y: 12, width: 52, height: 44)
+        let rightLayout = BrowserLayout(bounds: bounds, safeArea: insets, isLiquidGlass: true, occlusions: [rightCamera])
+        XCTAssertEqual(rightLayout.topArea.maxX, rightCamera.minX - 8)
+        XCTAssertEqual(rightLayout.closeButtonFrame(isRTL: true).maxX, rightCamera.minX - 8)
+
+        let centeredIsland = CGRect(x: 170, y: 11, width: 126, height: 37)
+        let islandLayout = BrowserLayout(bounds: bounds, safeArea: insets, isLiquidGlass: true, occlusions: [centeredIsland])
+        XCTAssertEqual(islandLayout.topArea.minX, 16)
+        XCTAssertEqual(islandLayout.topArea.maxX, bounds.maxX - 16)
+    }
+
+    @MainActor
+    func testBrowserVideoPreviewCapsControlWidthOnWideDuoViewport() {
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        let guide = UILayoutGuide()
+        host.addLayoutGuide(guide)
+        NSLayoutConstraint.activate([
+            guide.topAnchor.constraint(equalTo: host.topAnchor),
+            guide.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+            guide.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            guide.trailingAnchor.constraint(equalTo: host.trailingAnchor)
+        ])
+
+        let options = BrowserOptionsInfo()
+        let videoPreview = BrowserVideoPreviewView(guide)
+        host.addSubview(videoPreview)
+        videoPreview.frame = host.bounds
+        videoPreview.update(options: options)
+        host.setNeedsLayout()
+        host.layoutIfNeeded()
+
+        XCTAssertEqual(videoPreview.controlsContainerView.bounds.width, BrowserLayout.videoControlMaxWidth, accuracy: 0.5)
+        XCTAssertEqual(videoPreview.controlsContainerView.center.x, host.bounds.midX, accuracy: 0.5)
+        XCTAssertEqual(videoPreview.playPauseButton.center.y, videoPreview.progress.center.y, accuracy: 0.5)
+        XCTAssertEqual(videoPreview.muteUnmuteButton.center.y, videoPreview.progress.center.y, accuracy: 0.5)
+        XCTAssertLessThan(videoPreview.playPauseButton.frame.maxX, videoPreview.progress.frame.minX)
+        XCTAssertLessThan(videoPreview.progress.frame.maxX, videoPreview.muteUnmuteButton.frame.minX)
+
+        host.frame.size = CGSize(width: 390, height: 844)
+        videoPreview.frame = host.bounds
+        host.setNeedsLayout()
+        host.layoutIfNeeded()
+
+        XCTAssertEqual(videoPreview.controlsContainerView.bounds.width, 358, accuracy: 0.5)
+    }
+
     private final class SizedBrowserPhotoPreviewView: BrowserPhotoPreviewView {
         var testImageSize = CGSize.zero
         override var imageSize: CGSize { testImageSize }

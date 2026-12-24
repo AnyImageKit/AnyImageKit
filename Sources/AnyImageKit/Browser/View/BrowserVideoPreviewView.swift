@@ -7,6 +7,7 @@
 //
 
 import UIKit
+import AVFoundation
 import Photos
 import MediaPlayer
 import Combine
@@ -14,14 +15,14 @@ import Combine
 open class BrowserVideoPreviewView: BrowserPreviewView {
     
     public var isPlaying: Bool {
-        return player?.rate != 0
+        return (player?.rate ?? 0) != 0
     }
     
     public private(set)  var player: AVPlayer?
     public private(set)  var playerLayer: AVPlayerLayer?
     
-    public private(set) lazy var playPauseButton: UIButton = createButton(image: options.theme[icon: .playButton])
-    public private(set) lazy var muteUnmuteButton: UIButton = createButton(image: options.theme[icon: .muteButton])
+    public private(set) lazy var playPauseButton: UIButton = createButton()
+    public private(set) lazy var muteUnmuteButton: UIButton = createButton()
     
     public private(set) lazy var currentTimeLabel: UILabel = createTimeLabel(textAlignment: .left)
     public private(set) lazy var remainingTimeLabel: UILabel = createTimeLabel(textAlignment: .right)
@@ -37,12 +38,23 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
         return view
     }()
     
+    internal let controlsContainerView: UIView = {
+        let view = UIView(frame: .zero)
+        view.backgroundColor = .clear
+        return view
+    }()
+    
+    private lazy var controlsGlassView: UIVisualEffectView? = BrowserGlassAppearance.makeCapsuleGlassView()
+    
     private var timeObserver: Any?
     private var cancellables = Set<AnyCancellable>()
     private var dragEndSubject = PassthroughSubject<Void, Never>()
     
     private var isDraggingProgress = false
     private var playWhenLoaded = false
+    private var isViewVisible = false
+    private var hasUserToggledMute = false
+    private var audioSessionToken: ObjectIdentifier { ObjectIdentifier(self) }
     
     private var _imageSize: CGSize? {
         didSet {
@@ -59,6 +71,11 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
     override init(_ contentSafeAreaLayoutGuide: UILayoutGuide) {
         super.init(contentSafeAreaLayoutGuide)
         setupView()
+        if #available(iOS 17.0, *) {
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (view: BrowserVideoPreviewView, _) in
+                view.applyControlsAppearance(options: view.options)
+            }
+        }
     }
     
     required public init?(coder aDecoder: NSCoder) {
@@ -67,26 +84,43 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
     
     deinit {
         removeObservers()
+        restoreAudioSessionIfNeeded()
     }
     
     // MARK: - override
     
     open override func viewDidAppear() {
         super.viewDidAppear()
+        isViewVisible = true
+        syncAudioSessionForAppear()
         playWhenViewAppear()
     }
     
     open override func viewDidDisappear() {
         super.viewDidDisappear()
+        isViewVisible = false
         if isPlaying {
             playPauseButtonTapped()
             playerLayer?.player?.seek(to: .zero)
         }
+        restoreAudioSessionIfNeeded()
     }
     
     override open func layoutSubviews() {
         super.layoutSubviews()
-        playerLayer?.frame = imageView.bounds
+        syncPlayerLayerFrame()
+    }
+    
+    open override func layout() {
+        super.layout()
+        syncPlayerLayerFrame()
+    }
+    
+    open override func update(options: BrowserOptionsInfo) {
+        super.update(options: options)
+        applyControlsAppearance(options: options)
+        options.theme.buttonConfiguration[.playPause]?.configuration(playPauseButton)
+        options.theme.buttonConfiguration[.mute]?.configuration(muteUnmuteButton)
     }
     
     open override func config(_ model: BrowserResource) {
@@ -178,9 +212,7 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
         }
         let animation = {
             self.iCloudView.alpha = isHidden ? 0 : 1
-            self.progress.alpha = isHidden ? 0 : 1
-            self.playPauseButton.alpha = isHidden ? 0 : 1
-            self.muteUnmuteButton.alpha = isHidden ? 0 : 1
+            self.controlsContainerView.alpha = isHidden ? 0 : 1
             self.currentTimeLabel.alpha = 0
             self.remainingTimeLabel.alpha = 0
             self.layoutIfNeeded()
@@ -195,10 +227,18 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
     // MARK: - Public
     
     public func setPlayerItem(_ item: AVPlayerItem) {
+        removeObservers()
+        player?.pause()
+        playerLayer?.removeFromSuperlayer()
         cancellables.forEach { $0.cancel() }
         cancellables = Set<AnyCancellable>()
-        player = AVPlayer(playerItem: item)
-        playerLayer = AVPlayerLayer(player: player)
+        hasUserToggledMute = false
+        let newPlayer = AVPlayer(playerItem: item)
+        let initialMuted = BrowserSystemMuteDetector.shared.lastDetectedMuted ?? false
+        newPlayer.isMuted = initialMuted
+        player = newPlayer
+        updateMuteButton(isMuted: initialMuted)
+        playerLayer = AVPlayerLayer(player: newPlayer)
         if let playerLayer = playerLayer {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -213,6 +253,9 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
             ]
         }
         addObservers()
+        if isViewVisible {
+            syncAudioSessionForAppear()
+        }
         loadingView.stopAnimating()
         hideToolBar(isHidden: isToolBarHidden)
     }
@@ -220,9 +263,13 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
     // MARK: - Setup
     
     private func setupView() {
-        addSubview(progress)
-        addSubview(playPauseButton)
-        addSubview(muteUnmuteButton)
+        addSubview(controlsContainerView)
+        if let controlsGlassView {
+            controlsContainerView.addSubview(controlsGlassView)
+        }
+        controlsContainerView.addSubview(playPauseButton)
+        controlsContainerView.addSubview(progress)
+        controlsContainerView.addSubview(muteUnmuteButton)
         addSubview(currentTimeLabel)
         addSubview(remainingTimeLabel)
         
@@ -240,32 +287,45 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
 
     open override func setupLayout() {
         super.setupLayout()
-        progress.snp.makeConstraints { make in
-            make.left.right.equalTo(contentSafeAreaLayoutGuide).inset(20)
-            make.bottom.equalTo(contentSafeAreaLayoutGuide).offset(-10)
-            make.height.equalTo(30)
+        controlsContainerView.snp.makeConstraints { make in
+            make.centerX.equalTo(contentSafeAreaLayoutGuide)
+            make.width.lessThanOrEqualTo(BrowserLayout.videoControlMaxWidth)
+            make.width.equalTo(contentSafeAreaLayoutGuide).offset(-32).priority(999)
+            make.bottom.equalTo(contentSafeAreaLayoutGuide).offset(-12)
+            make.height.equalTo(44)
+        }
+        
+        controlsGlassView?.snp.makeConstraints { make in
+            make.edges.equalToSuperview()
         }
         
         playPauseButton.snp.makeConstraints { make in
-            make.left.equalTo(progress).offset(-8)
-            make.bottom.equalTo(progress.snp.top)
-            make.width.height.equalTo(35)
+            make.leading.equalToSuperview().offset(6)
+            make.centerY.equalToSuperview()
+            make.width.height.equalTo(36)
         }
         
         muteUnmuteButton.snp.makeConstraints { make in
-            make.right.equalTo(progress).offset(8)
-            make.bottom.equalTo(progress.snp.top)
-            make.width.height.equalTo(35)
+            make.trailing.equalToSuperview().offset(-6)
+            make.centerY.equalToSuperview()
+            make.width.height.equalTo(36)
+        }
+        
+        progress.snp.makeConstraints { make in
+            make.leading.equalTo(playPauseButton.snp.trailing).offset(8)
+            make.trailing.equalTo(muteUnmuteButton.snp.leading).offset(-8)
+            make.centerY.equalToSuperview()
+            make.height.equalTo(30)
         }
         
         currentTimeLabel.snp.makeConstraints { make in
-            make.left.equalTo(progress)
-            make.centerY.equalTo(playPauseButton)
+            make.leading.equalTo(controlsContainerView).offset(12)
+            make.bottom.equalTo(controlsContainerView.snp.top).offset(-8)
         }
         
         remainingTimeLabel.snp.makeConstraints { make in
-            make.right.equalTo(progress)
-            make.centerY.equalTo(playPauseButton)
+            make.trailing.equalTo(controlsContainerView).offset(-12)
+            make.bottom.equalTo(controlsContainerView.snp.top).offset(-8)
         }
     }
     
@@ -284,6 +344,7 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
         
         // 监听播放状态
         player.publisher(for: \.rate)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] rate in
                 self?.updatePlayButton(isPlaying: rate > 0)
             }
@@ -346,20 +407,24 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
     // MARK: - Actions & Handlers
     
     @objc func playPauseButtonTapped() {
-        if isPlaying {
-            player?.pause()
+        guard let player else { return }
+        let targetPlaying = !isPlaying
+        if targetPlaying {
+            player.play()
         } else {
-            player?.play()
+            player.pause()
         }
-        let image = isPlaying ? options.theme[icon: .pauseButton] : options.theme[icon: .playButton]
-        playPauseButton.setImage(image, for: .normal)
+        updatePlayButton(isPlaying: targetPlaying)
     }
     
     @objc private func muteUnmuteButtonTapped() {
         guard let player = player else { return }
+        hasUserToggledMute = true
         player.isMuted.toggle()
-        let image = player.isMuted ? options.theme[icon: .unmuteButton] : options.theme[icon: .muteButton]
-        muteUnmuteButton.setImage(image, for: .normal)
+        if !player.isMuted {
+            activatePlaybackAudioSession()
+        }
+        updateMuteButton(isMuted: player.isMuted)
     }
     
     private func handlePanBegan() {
@@ -394,8 +459,6 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
     private func updateControls(isDragging: Bool, animated: Bool = true) {
         let duration = animated ? 0.25 : 0
         UIView.animate(withDuration: duration) {
-            self.playPauseButton.alpha = isDragging ? 0 : 1
-            self.muteUnmuteButton.alpha = isDragging ? 0 : 1
             self.currentTimeLabel.alpha = isDragging ? 1 : 0
             self.remainingTimeLabel.alpha = isDragging ? 1 : 0
         }
@@ -403,7 +466,102 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
     
     private func updatePlayButton(isPlaying: Bool) {
         let image = isPlaying ? options.theme[icon: .pauseButton] : options.theme[icon: .playButton]
-        playPauseButton.setImage(image, for: .normal)
+        setButtonImage(image, on: playPauseButton)
+    }
+    
+    private func updateMuteButton(isMuted: Bool) {
+        let image = isMuted ? options.theme[icon: .unmuteButton] : options.theme[icon: .muteButton]
+        setButtonImage(image, on: muteUnmuteButton)
+    }
+    
+    private func syncInitialSystemMuteState() {
+        BrowserSystemMuteDetector.shared.detect { [weak self] isSystemMuted in
+            guard let self, !self.hasUserToggledMute, let player = self.player else { return }
+            player.isMuted = isSystemMuted
+            self.updateMuteButton(isMuted: isSystemMuted)
+        }
+    }
+    
+    private func syncAudioSessionForAppear() {
+        guard let player else { return }
+        if hasUserToggledMute {
+            if !player.isMuted {
+                activatePlaybackAudioSession()
+            }
+        } else {
+            configureInitialAmbientAudioSession()
+            syncInitialSystemMuteState()
+        }
+    }
+    
+    private func configureInitialAmbientAudioSession() {
+        BrowserVideoAudioSessionManager.shared.beginAmbient(token: audioSessionToken)
+    }
+    
+    private func activatePlaybackAudioSession() {
+        BrowserVideoAudioSessionManager.shared.activatePlayback(token: audioSessionToken)
+    }
+    
+    private func restoreAudioSessionIfNeeded() {
+        BrowserVideoAudioSessionManager.shared.end(token: audioSessionToken)
+    }
+    
+    private func syncPlayerLayerFrame() {
+        guard let playerLayer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        playerLayer.frame = imageView.bounds
+        CATransaction.commit()
+    }
+    
+    private func applyControlsAppearance(options: BrowserOptionsInfo) {
+        let isLiquidGlass = !options.designRequiresCompatibility
+        let playImage = isPlaying ? options.theme[icon: .pauseButton] : options.theme[icon: .playButton]
+        let muteImage = (player?.isMuted ?? false) ? options.theme[icon: .unmuteButton] : options.theme[icon: .muteButton]
+
+        if isLiquidGlass {
+            let appearance = BrowserGlassAppearance(options: options, traitCollection: traitCollection)
+            controlsGlassView?.overrideUserInterfaceStyle = appearance.interfaceStyle
+            controlsGlassView?.isHidden = false
+            configureControlButton(playPauseButton, image: playImage, foregroundColor: appearance.foregroundColor, showShadow: false)
+            configureControlButton(muteUnmuteButton, image: muteImage, foregroundColor: appearance.foregroundColor, showShadow: false)
+            progress.trackColor = appearance.isDarkBackground ? UIColor.white.withAlphaComponent(0.3) : UIColor.label.withAlphaComponent(0.2)
+            progress.progressColor = appearance.foregroundColor
+            progress.layer.shadowOpacity = 0
+            currentTimeLabel.textColor = appearance.foregroundColor
+            remainingTimeLabel.textColor = appearance.foregroundColor
+            currentTimeLabel.layer.shadowOpacity = appearance.isDarkBackground ? 0.5 : 0
+            remainingTimeLabel.layer.shadowOpacity = appearance.isDarkBackground ? 0.5 : 0
+        } else {
+            let foregroundColor = options.theme[color: .primary]
+            controlsGlassView?.isHidden = true
+            configureControlButton(playPauseButton, image: playImage, foregroundColor: foregroundColor, showShadow: true)
+            configureControlButton(muteUnmuteButton, image: muteImage, foregroundColor: foregroundColor, showShadow: true)
+            progress.trackColor = .gray
+            progress.progressColor = foregroundColor
+            addShadow(with: progress)
+            currentTimeLabel.textColor = foregroundColor
+            remainingTimeLabel.textColor = foregroundColor
+            addShadow(with: currentTimeLabel)
+            addShadow(with: remainingTimeLabel)
+        }
+    }
+    
+    private func configureControlButton(_ button: UIButton, image: UIImage?, foregroundColor: UIColor, showShadow: Bool) {
+        if #available(iOS 15.0, *) {
+            button.configuration = nil
+        }
+        button.tintColor = foregroundColor
+        button.setImage(image?.withRenderingMode(.alwaysTemplate), for: .normal)
+        if showShadow {
+            addShadow(with: button)
+        } else {
+            button.layer.shadowOpacity = 0
+        }
+    }
+    
+    private func setButtonImage(_ image: UIImage?, on button: UIButton) {
+        button.setImage(image?.withRenderingMode(.alwaysTemplate), for: .normal)
     }
     
     private func formatTime(for seconds: Double) -> String {
@@ -415,9 +573,8 @@ open class BrowserVideoPreviewView: BrowserPreviewView {
         return String(format: "%02d:%02d:%02d", hours, minutes, secs)
     }
     
-    private func createButton(image: UIImage?) -> UIButton {
+    private func createButton() -> UIButton {
         let button = UIButton(type: .system)
-        button.setImage(image, for: .normal)
         button.tintColor = .white
         addShadow(with: button)
         return button

@@ -8,6 +8,7 @@
 
 import UIKit
 import PhotosUI
+import SnapKit
 
 open class BrowserLivePreviewView: BrowserPreviewView {
     
@@ -36,6 +37,7 @@ open class BrowserLivePreviewView: BrowserPreviewView {
     
     private var assetIdentifier: String?
     private var isLivePhotoPlaybackEnabled = true
+    private var livePhotoTipHeightConstraint: Constraint?
     
     override init(_ contentSafeAreaLayoutGuide: UILayoutGuide) {
         super.init(contentSafeAreaLayoutGuide)
@@ -61,14 +63,14 @@ open class BrowserLivePreviewView: BrowserPreviewView {
         super.setupLayout()
         livePhotoTipView.snp.makeConstraints { maker in
             maker.top.equalTo(contentSafeAreaLayoutGuide).offset(16)
-            maker.left.equalTo(contentSafeAreaLayoutGuide).offset(16)
-            maker.height.equalTo(25)
+            maker.leading.equalTo(contentSafeAreaLayoutGuide).offset(16)
+            livePhotoTipHeightConstraint = maker.height.equalTo(options.designRequiresCompatibility ? 25 : 30).constraint
         }
     }
     
     open override func layout() {
         super.layout()
-        livePhotoView.frame = CGRect(origin: .zero, size: fitSize)
+        livePhotoView.frame = CGRect(origin: .zero, size: imageView.bounds.size)
     }
     
     open override func hideToolBar(isHidden: Bool, isAnimated: Bool = true) {
@@ -87,6 +89,7 @@ open class BrowserLivePreviewView: BrowserPreviewView {
     
     open override func update(options: BrowserOptionsInfo) {
         super.update(options: options)
+        livePhotoTipHeightConstraint?.update(offset: options.designRequiresCompatibility ? 25 : 30)
         applyLivePhotoEnabledState()
     }
     

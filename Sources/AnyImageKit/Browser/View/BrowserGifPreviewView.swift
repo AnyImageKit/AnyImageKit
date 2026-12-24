@@ -58,12 +58,13 @@ open class BrowserGifPreviewView: BrowserPreviewView {
         
         switch model {
         case .phAsset(let asset):
-            let options = PhotoDataFetchOptions(version: .current, isNetworkAccessAllowed: true) { (progress, error, isAtEnd, info) in
+            let options = PhotoDataFetchOptions(version: .current, isNetworkAccessAllowed: true) { [weak self] (progress, error, isAtEnd, info) in
                 DispatchQueue.main.async {
-                    self.setDownloadingProgress(progress)
+                    self?.setDownloadingProgress(progress)
                 }
             }
-            ExportTool.requestPhotoData(for: asset, options: options) { result, requestID in
+            ExportTool.requestPhotoData(for: asset, options: options) { [weak self] result, requestID in
+                guard let self else { return }
                 switch result {
                 case .success(let response):
                     guard UTTypeConformsTo(response.dataUTI as CFString, kUTTypeGIF) else {
@@ -73,10 +74,14 @@ open class BrowserGifPreviewView: BrowserPreviewView {
                     guard let image = KingfisherWrapper<UIImage>.animatedImage(data: response.data, options: creatingOptions) else {
                         return
                     }
-                    self.didLoadGif = true
-                    self.imageView.image = image
-                    self.imageView.frame = self.fitFrame
-                    self.setDownloadingProgress(1.0)
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        self.didLoadGif = true
+                        self.imageView.image = image
+                        self.needLayout = true
+                        self.setNeedsLayout()
+                        self.setDownloadingProgress(1.0)
+                    }
                 case .failure(let error):
                     _print(error)
                 }

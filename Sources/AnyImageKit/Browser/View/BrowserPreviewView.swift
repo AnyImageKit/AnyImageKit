@@ -8,6 +8,7 @@
 
 import UIKit
 import Photos
+import SnapKit
 
 public protocol BrowserPreviewViewDelegate: AnyObject {
     
@@ -108,6 +109,8 @@ open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
     private var containerSize: CGSize = .zero
     private var isResourceFromPHAsset: Bool = false
     private var model: BrowserResource?
+    private var iCloudHeightConstraint: Constraint?
+    private var reloadHeightConstraint: Constraint?
     public var options: BrowserOptionsInfo = .init()
     public let contentSafeAreaLayoutGuide: UILayoutGuide
     public var isToolBarHidden = true
@@ -119,6 +122,11 @@ open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
         setupView()
         isAccessibilityElement = true
         NotificationCenter.default.addObserver(self, selector: #selector(containerSizeDidChange(_:)), name: .containerSizeDidChange, object: nil)
+        if #available(iOS 17.0, *) {
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (view: BrowserPreviewView, _) in
+                view.applyReloadButtonAppearance(options: view.options)
+            }
+        }
     }
     
     required public init?(coder aDecoder: NSCoder) {
@@ -164,9 +172,39 @@ open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
         self.options = options
         updateChildrenConfigurable(options: options)
         loadingView.color = options.theme[color: .loadingIndicator]
-        reloadButton.setTitle(options.theme[string: .reload], for: .normal)
-        reloadButton.setTitleColor(options.theme[color: .primary], for: .normal)
-        reloadButton.backgroundColor = options.theme[color: .primary].withAlphaComponent(0.1)
+        iCloudHeightConstraint?.update(offset: options.designRequiresCompatibility ? 25 : 30)
+        reloadHeightConstraint?.update(offset: options.designRequiresCompatibility ? 40 : 44)
+        applyReloadButtonAppearance(options: options)
+    }
+    
+    private func applyReloadButtonAppearance(options: BrowserOptionsInfo) {
+        if #available(iOS 26.0, *), !options.designRequiresCompatibility {
+            let appearance = BrowserGlassAppearance(options: options, traitCollection: traitCollection)
+            var configuration = UIButton.Configuration.glass()
+            configuration.cornerStyle = .capsule
+            configuration.title = options.theme[string: .reload]
+            configuration.baseForegroundColor = appearance.foregroundColor
+            configuration.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20)
+            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var outgoing = incoming
+                outgoing.font = .systemFont(ofSize: 16, weight: .medium)
+                return outgoing
+            }
+            reloadButton.backgroundColor = .clear
+            reloadButton.layer.cornerRadius = 0
+            reloadButton.layer.masksToBounds = false
+            reloadButton.overrideUserInterfaceStyle = appearance.interfaceStyle
+            reloadButton.configuration = configuration
+        } else {
+            if #available(iOS 15.0, *) {
+                reloadButton.configuration = nil
+            }
+            reloadButton.overrideUserInterfaceStyle = .unspecified
+            reloadButton.layer.cornerRadius = 20
+            reloadButton.setTitle(options.theme[string: .reload], for: .normal)
+            reloadButton.setTitleColor(options.theme[color: .primary], for: .normal)
+            reloadButton.backgroundColor = options.theme[color: .primary].withAlphaComponent(0.1)
+        }
         options.theme.buttonConfiguration[.reload]?.configuration(reloadButton)
     }
     
@@ -210,16 +248,16 @@ open class BrowserPreviewView: UIView, BrowserOptionsConfigurable {
     open func setupLayout() {
         iCloudView.snp.makeConstraints { maker in
             maker.top.equalTo(contentSafeAreaLayoutGuide).offset(16)
-            maker.left.equalTo(contentSafeAreaLayoutGuide).offset(16)
-            maker.height.equalTo(25)
+            maker.leading.equalTo(contentSafeAreaLayoutGuide).offset(16)
+            iCloudHeightConstraint = maker.height.equalTo(options.designRequiresCompatibility ? 25 : 30).constraint
         }
         loadingView.snp.makeConstraints { maker in
             maker.center.equalTo(contentSafeAreaLayoutGuide)
         }
         reloadButton.snp.makeConstraints { maker in
             maker.center.equalTo(contentSafeAreaLayoutGuide)
-            maker.width.equalTo(120)
-            maker.height.equalTo(40)
+            maker.width.greaterThanOrEqualTo(120)
+            reloadHeightConstraint = maker.height.greaterThanOrEqualTo(options.designRequiresCompatibility ? 40 : 44).constraint
         }
     }
     
@@ -418,7 +456,7 @@ extension BrowserPreviewView {
     @objc private func onPan(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
-            guard imageView.image != nil, !imageView.bounds.isEmpty, bounds.height > 0 else { return }
+            guard (imageView.image != nil || self is BrowserVideoPreviewView), !imageView.bounds.isEmpty, bounds.height > 0 else { return }
             panStart = (imageView.center, imageView.transform, pan.location(in: scrollView))
             delegate?.previewDidBeginPan(self)
         case .changed:
